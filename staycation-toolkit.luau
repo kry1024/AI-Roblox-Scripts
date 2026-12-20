@@ -2,6 +2,8 @@
 --   · 스킨 수집 (현재 place 전용)
 --   · 플레이어 날리기 (게임 정식 Push 리모트 + 근접 PivotTo) · 관전 (로컬 카메라)
 --   · 모드/맵 텔레포트 (Play 리모트 / 출입구 Zone 진입 / Home TeleportAsync)
+--   · 이동 속도 · 점프력 조절 · 비행 (이동 탭)
+--   · 모드 자동화 (Hide and Seek / Juice Party 포인트 수집 · 리워드 자동 구매)
 -- executor: Real · place 15240723287 (Home) placeVersion 2723 라이브 덤프 기준
 --
 -- [안티치트 — ReplicatedStorage.PlayerSystems.IDontLikeHackers.LocalScript 전문 확인]
@@ -64,6 +66,83 @@
 --                  → 서버 CoolerBoxHandler → ReadyToTeleport → 15초 뒤 DarkPlaces.Home
 --   Home         : TeleportService:Teleport(PlaceIDs.Home) — 클라이언트에서 동작 확인.
 --                  (TeleportAsync 는 클라이언트에서 'TeleportUnknown must be called from a Server' 로 거부됨)
+--
+-- [이동 속도 · 점프력 · 비행 — CharacterMovementHandler 라이브 분석]
+--   게임은 Humanoid.WalkSpeed 를 쓰지 않는다. Humanoid.PlatformStand=true 를 매
+--   Heartbeat 강제하고, ReplicatedStorage.PlayerSystems.CharacterSystems.
+--   MovementSystem.Modules.CharacterMovementHandler 가 몸을 끌고 다닌다:
+--     · KeepLegBaseAnchored — PlatformStand=true, LeftLegBase/RightLegBase 를
+--       LegBasePos(앵커 테이블) 로 매 Heartbeat 순간이동 (둘 다 Anchored=true 면 조기 반환).
+--     · Walk — Humanoid.MoveDirection 으로 레그 스텝 애니메이션 시작.
+--     · Jump — Torso:ApplyImpulse((dir + up) * SkinModule.JumpPower) (기본 13).
+--     · CharacterModelHandler:IsControllable() == false(공중 등)면 이동하지 않는다.
+--   실측: Humanoid.WalkSpeed 를 100 으로 올려도 이동 4 studs/s (기본 약 10, 효과 없음).
+--   이동 속도: RenderStepped 에서 MoveDirection 수평 방향으로 Character:PivotTo 누적.
+--     실측(테스트 플랫폼): cmd 40→18.1, 60→34.9, 80→54.2, 120→93.4 studs/s
+--     → 실제 ≈ 0.94*cmd − 19.5  →  cmd = (목표 + 19.5) / 0.94.
+--     0.4초 창 단위 실측 보정(trim)으로 목표에 수렴시킨다.
+--   점프력: SkinModule.JumpPower 직접 수정(캐릭터마다 1개 → CharacterAdded 마다 재적용).
+--     실측 피크(스터드): 13→5.9, 26→24.6, 39→54.7 (높이 ∝ JumpPower²).
+--   비행: Root + LeftLegBase + RightLegBase Anchored=true 로 두고 RenderStepped 에서
+--     카메라 기준 WASD + Space/LeftCtrl 로 PivotTo. 두 LegBase 가 Anchored 면
+--     KeepLegBaseAnchored 가 조기 반환 → 레그가 늘어나지 않음(실측 부착 거리 유지).
+--     종료 시 아래로 레이캐스트해 지면 위로 내려놓고 앵커·CanMove 복원.
+--   BodyGyro/BodyVelocity 는 여전히 만들지 않는다 (안티치트 1번 검사).
+--
+-- [모드 자동화 — Hide and Seek / Juice Party (라이브 확인)]
+--   포인트 지갑: LocalPlayer.PointData_HideAndSeek / PointData_JuiceParty 폴더의
+--     Point 속성(숫자). 서버가 갱신하고 리워드 구매 시 차감된다.
+--   리워드: PlayerSystems.<GameType>System.Modules.RewardsData.SkinIDs[cost] = 스킨 이름
+--     구매: PlayerSystems.<GameType>System.Events.GetReward:InvokeServer(cost)
+--       → 성공 truthy, 거부/잔액 부족 nil. 클라 GUI 는 호출 사이 2초 디바운스(u99).
+--     보유 판정: require(SkinCollectionDataHandler).new(plr):FindSkin(name) ~= nil.
+--     Hide and Seek  {200=Takoyaki,500=Leek,1000=Detective Egg,1500=Shine Muscat,
+--                     2000=Green Kiwi,2500=Apprentice Brussels Sprouts}
+--     Juice Party    {100=Cherry,250=Ikura Sushi,500=Strawberry Milk Ice Pop}
+--   Hide and Seek (place 17866306278, live):
+--     ReplicatedStorage.EnvironmentSystems.HideAndSeekGameSystem.Configuration
+--       IsGameStarted / IsGameEnded / AreDetectivesAwake / DetectivePlayerIDs /
+--       FoundHiderPlayerIDs (둘 다 JSON 배열 문자열) / GameEndTime
+--     탐정일 때: 히더 HumanoidRootPart 옆 +6 X 로 PivotTo → 0.26초 대기(서버 복제)
+--       → HideAndSeekGameSystem.Events.FindHider:InvokeServer(Player)
+--       → 서버가 FoundHiderPlayerIDs 에 추가 + 포인트 지급 (실측 13+명, 6~25스터드).
+--     라운드가 끝나면 서버가 다음 라운드를 자동 시작한다(실측: PlayAgain 없이
+--       새 라운드 endT 갱신 + joined=true + 역할 재배정). 캐릭터도 자동 재스폰.
+--   Juice Party (place 133333001204850, live):
+--     ReplicatedStorage.EnvironmentSystems.JuicePartyGameSystem.Configuration
+--       IsGameStarted / IsGameEnded / TeamPoints(JSON 문자열) / GameEndTime
+--     적 팀 생존자 옆 같은 높이 바닥(레이캐스트로 확인, 없으면 대상 발밑)으로 PivotTo → 0.42초 대기
+--       → ShootJuiceStrawHandler:GetShootPointOfStraw(char) 로 발사점
+--       → dir = (적 root + (0,0.5,0) - 발사점).Unit
+--       → ShotReplicationHandler:SendShot(발사점, dir, workspace:GetServerTimeNow())
+--     서버 ValidateShotOnServer: 시간 now-1..now, 위치 |루트-pos| <= 30+... 통과.
+--     실측: 같은 대상 LifeLeft 8.92 → 0.76 → 처치 시 TeamPoints [4,17]→[5,17],
+--       라운드 종료 후 PointData_JuiceParty.Point 0 → 2.
+--   Juice Party 라운드 경계 (실측):
+--     종료 시 참가자를 그대로 두면 클라이언트가 Home 으로 보내 툴킷이 언로드된다.
+--     AntiAFK 스크립트가 LocalPlayer.Idled → TeleportToHome:InvokeServer() 를 부르고,
+--     GameEndMenu 의 PlayAgain 버튼은 PlayAgain:InvokeServer() → truthy 면 6초 뒤
+--     다른 Juice Party 서버(JobId 변경)로 재배치된다. → 이때 getgenv() 가 비어
+--     툴킷도 함께 사라진다.
+--     대응:
+--       1) TeleportToHome RemoteFunction 의 InvokeServer 를 __namecall 훅에서 차단
+--          (자동화 토글 ON 일 때만, homeGuard.active).
+--       2) 라운드 종료(IsGameEnded) + 참여 중(IsJoinedThisGame)일 때만 라운드당 1회
+--          PlayAgain:InvokeServer() → 새 서버에서 다음 라운드. 관전자(joined=No)는 누르지
+--          않는다 (실측: 관전 상태 PlayAgain → 같은 관전 상태로 새 서버 재배치, 미합류;
+--          관전자는 게임이 다음 라운드 시작 시 자동 합류시킨다).
+--       3) queue_on_teleport 로 재입장 부트스트랩 예약 — 다음 서버에서 Real Workspace 의
+--          staycation-toolkit.luau 를 readfile → loadstring → 실행 후 켜져 있던 토글 복원.
+--          (파일은 F:\scripts\staycation-toolkit.luau 를 WorkSpace 로 복사해 둔 것)
+--          · 텔레포트 직후 Players.LocalPlayer 가 아직 nil 인 시점에 큐가 돌면 스크립트가
+--            2364행(LocalPlayer.CharacterAdded)에서 죽고, 그 전에 연결한 RenderStepped 가
+--            남아 매 프레임 오류를 뿜는다 → LocalPlayer + game:IsLoaded() 대기 후 실행.
+--          · queue_on_teleport 를 반복 호출하면 큐가 쌓여 부트스트랩이 여러 번 실행된다
+--            → 소스가 바뀔 때만 clear+queue 로 1개만 유지 (syncRejoinQueue).
+--          · 복원(applyRestoredAutomation)은 queue_on_teleport 를 부르지 않는다 —
+--            텔레포트 큐 실행 안에서 다시 큐를 채우면 같은 실행이 연쇄 실행된다(실측 30연속 →
+--            Luau VM wedge). 재큐는 정착 시간(REJOIN_SETTLE 30초) 뒤 워커가 한다.
+--   안티치트: BodyGyro/BodyVelocity 없음. 전부 Character:PivotTo + 정식 리모트 호출.
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -153,6 +232,42 @@ local state = {
 	delayMs = 150,
 	sweepStreaming = true,
 }
+
+-- 모드 자동화(Hide and Seek / Juice Party) 상태. 워커 루프가 이 테이블을 읽는다.
+local automationState = {
+	alive = true,
+	autoReward = false,
+	autoHideAndSeek = false,
+	autoJuiceParty = false,
+	rewardNextTry = 0,
+	rewardLastInvoke = 0,
+	rewardBlockedUntil = {},
+	hsPending = nil,
+	hsLastFind = 0,
+	hsFailedUntil = {},
+	hsFinds = 0,
+	jpWaitUntil = 0,
+	jpLastTeamPoints = nil,
+	jpEndToken = nil,
+	jpPlayAgainPending = false,
+	jpPlayAgainAt = 0,
+	jpPlayAgainCount = 0,
+	jpPlayAgainTries = 0,
+	guardActive = false,
+	homeBlockedSeen = 0,
+	lastGuardRefresh = 0,
+	rejoinQueued = false,
+	rejoinAt = 0,
+	rejoinNotBefore = 0,
+	rejoinSource = nil,
+	lastPhase = nil,
+	lastStatusUpdate = 0,
+	lastStatusText = "",
+	lastErrorLog = 0,
+	status = "대기",
+}
+local autoConsole = nil
+local automationStatusLabel = nil
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 캐릭터 / 컬렉션 헬퍼
@@ -1885,9 +2000,418 @@ local function startSpectate(targetPlayer)
 	return true, label .. " 관전 중"
 end
 
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 이동 — 속도 · 점프력 · 비행
+--   게임 커스텀 컨트롤러(CharacterMovementHandler)는 Humanoid.WalkSpeed 를 쓰지
+--   않고 레그 앵커(LegBasePos) + 레그 스텝으로 몸을 끌고 다닌다. 그래서:
+--     · 속도 = RenderStepped 에서 MoveDirection 수평 방향으로 PivotTo 누적
+--       (실측 보정: 실제 ≈ 0.94*cmd − 19.5, 0.4초 창 단위 trim 으로 보정)
+--     · 점프력 = SkinModule.JumpPower (기본 13, 높이 ∝ 값²)
+--     · 비행 = Root + 좌우 LegBase Anchored + 카메라 기준 PivotTo
+--   BodyGyro/BodyVelocity 는 만들지 않는다 — 안티치트 1번 검사가 그 둘만 본다.
+-- ─────────────────────────────────────────────────────────────────────────────
+local UserInputService = game:GetService("UserInputService")
+
+local moveState = {
+	walkSpeed = 16,
+	jumpPower = 13,
+	flySpeed = 80,
+	jumpDirty = false,
+	flyToggle = nil,
+}
+
+local moveLog = function(text)
+	print("[move] " .. text)
+end
+
+local function getMovementHandler(character)
+	if not character then
+		return nil
+	end
+
+	local systems = getPlayerSystems()
+	local characterSystems = systems and systems:FindFirstChild("CharacterSystems")
+	local movementSystem = characterSystems and characterSystems:FindFirstChild("MovementSystem")
+	local modules = movementSystem and movementSystem:FindFirstChild("Modules")
+	local moduleScript = modules and modules:FindFirstChild("CharacterMovementHandler")
+	if not moduleScript then
+		return nil
+	end
+
+	local ok, module = pcall(require, moduleScript)
+	if not ok or type(module) ~= "table" then
+		return nil
+	end
+
+	for _, key in ipairs({ "get", "Get" }) do
+		local accessor = module[key]
+		if type(accessor) == "function" then
+			local okGet, handler = pcall(accessor, character)
+			if okGet and type(handler) == "table" then
+				return handler
+			end
+		end
+	end
+
+	return nil
+end
+
+local function applyJumpPower()
+	local character = LocalPlayer.Character
+	local handler = getMovementHandler(character)
+	local skin = handler and handler.SkinModule
+	if type(skin) ~= "table" then
+		return false
+	end
+
+	local value = math.clamp(moveState.jumpPower, 1, 100)
+	local ok = pcall(function()
+		skin.JumpPower = value
+	end)
+	return ok
+end
+
+local speedState = {
+	character = nil,
+	humanoid = nil,
+	root = nil,
+	handler = nil,
+	handlerRetryAt = 0,
+	windowPosition = nil,
+	windowTime = 0,
+	windowDirection = nil,
+	trim = 0,
+}
+
+-- 실측 모델(테스트 플랫폼, 현재 스킨): 실제 studs/s ≈ 0.94*cmd − 19.5
+local SPEED_MODEL_SLOPE = 0.94
+local SPEED_MODEL_INTERCEPT = 19.5
+
+local function speedCommandFor(target)
+	return (target + SPEED_MODEL_INTERCEPT) / SPEED_MODEL_SLOPE
+end
+
+local function isHandlerControllable(handler)
+	if not handler then
+		return false
+	end
+	if handler.CanMove == false then
+		return false
+	end
+
+	local modelHandler = handler.CharacterModelHandler
+	if modelHandler and type(modelHandler.IsControllable) == "function" then
+		local ok, controllable = pcall(function()
+			return modelHandler:IsControllable()
+		end)
+		if ok and controllable == false then
+			return false
+		end
+	end
+
+	return true
+end
+
+local function refreshSpeedCharacter()
+	local character = LocalPlayer.Character
+	if character == speedState.character then
+		return
+	end
+
+	speedState.character = character
+	speedState.humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	speedState.root = character and character:FindFirstChild("HumanoidRootPart")
+	speedState.handler = nil
+	speedState.handlerRetryAt = 0
+	speedState.windowPosition = nil
+	speedState.windowDirection = nil
+	speedState.trim = 0
+end
+
+local flyState = {
+	active = false,
+	connection = nil,
+	character = nil,
+	root = nil,
+	legLeft = nil,
+	legRight = nil,
+	previousCanMove = nil,
+}
+
+local function stopFly(silent)
+	if not flyState.active then
+		return false, "비행 중이 아닙니다."
+	end
+
+	flyState.active = false
+	if flyState.connection then
+		pcall(function()
+			flyState.connection:Disconnect()
+		end)
+		flyState.connection = nil
+	end
+
+	local character = flyState.character
+	local root = flyState.root
+	local legLeft = flyState.legLeft
+	local legRight = flyState.legRight
+
+	if legLeft then
+		pcall(function()
+			legLeft.Anchored = false
+		end)
+	end
+	if legRight then
+		pcall(function()
+			legRight.Anchored = false
+		end)
+	end
+	if root then
+		pcall(function()
+			root.Anchored = false
+		end)
+	end
+
+	local handler = character and getMovementHandler(character)
+	if handler then
+		pcall(function()
+			handler.CanMove = flyState.previousCanMove ~= false
+		end)
+	end
+
+	-- 안전 착지: 아래로 레이캐스트해서 지면 위로 내려놓고 레그 앵커를 지면으로 옮긴다.
+	if character and character.Parent and root and root.Parent then
+		pcall(function()
+			local rayParams = RaycastParams.new()
+			rayParams.FilterDescendantsInstances = { character }
+			rayParams.FilterType = Enum.RaycastFilterType.Exclude
+			local hit = workspace:Raycast(root.Position, Vector3.new(0, -600, 0), rayParams)
+			if not hit then
+				return
+			end
+
+			local landing = hit.Position + Vector3.new(0, 3.5, 0)
+			character:PivotTo(CFrame.new(landing) * character:GetPivot().Rotation)
+
+			if handler and type(handler.LegBasePos) == "function" then
+				if handler.LeftLegBase then
+					handler:LegBasePos(handler.LeftLegBase, hit.Position)
+				end
+				if handler.RightLegBase then
+					handler:LegBasePos(handler.RightLegBase, hit.Position)
+				end
+			end
+		end)
+	end
+
+	flyState.character = nil
+	flyState.root = nil
+	flyState.legLeft = nil
+	flyState.legRight = nil
+	flyState.previousCanMove = nil
+
+	if moveState.flyToggle then
+		pcall(function()
+			moveState.flyToggle:Set(false, true)
+		end)
+	end
+
+	if not silent then
+		moveLog("비행 종료 — 지면으로 착지하고 이동 상태를 복원했습니다.")
+	end
+	return true, "비행을 종료했습니다."
+end
+
+local function startFly()
+	local character, root = getCharacter()
+	if not character or not root then
+		return false, "캐릭터가 없습니다. 스폰된 뒤 다시 시도하세요."
+	end
+	if flyState.active then
+		return true, "이미 비행 중입니다."
+	end
+
+	local handler = getMovementHandler(character)
+	local legLeft = character:FindFirstChild("LeftLegBase")
+	local legRight = character:FindFirstChild("RightLegBase")
+
+	flyState.previousCanMove = true
+	if handler then
+		flyState.previousCanMove = handler.CanMove ~= false
+		pcall(function()
+			handler.CanMove = false
+		end)
+	end
+	if legLeft then
+		pcall(function()
+			legLeft.Anchored = true
+		end)
+	end
+	if legRight then
+		pcall(function()
+			legRight.Anchored = true
+		end)
+	end
+	pcall(function()
+		root.Anchored = true
+	end)
+
+	flyState.active = true
+	flyState.character = character
+	flyState.root = root
+	flyState.legLeft = legLeft
+	flyState.legRight = legRight
+
+	flyState.connection = RunService.RenderStepped:Connect(function(dt)
+		if not flyState.active then
+			return
+		end
+		if not (character.Parent and root.Parent) then
+			stopFly(true)
+			return
+		end
+
+		local camera = workspace.CurrentCamera
+		local cameraCFrame = camera and camera.CFrame
+		if not cameraCFrame then
+			return
+		end
+
+		local direction = Vector3.new(0, 0, 0)
+		if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+			direction = direction + cameraCFrame.LookVector
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+			direction = direction - cameraCFrame.LookVector
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+			direction = direction + cameraCFrame.RightVector
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+			direction = direction - cameraCFrame.RightVector
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+			direction = direction + Vector3.new(0, 1, 0)
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+			direction = direction - Vector3.new(0, 1, 0)
+		end
+
+		if direction.Magnitude > 0 then
+			local speed = math.clamp(moveState.flySpeed, 10, 400)
+			character:PivotTo(character:GetPivot() + direction.Unit * speed * dt)
+		end
+	end)
+
+	return true, "비행을 시작했습니다."
+end
+
+-- 이동 속도 컨트롤러: 게임이 걷고 있을 때만(controllable) 수평 방향으로 PivotTo 누적.
+local speedConnection = RunService.RenderStepped:Connect(function(dt)
+	if flyState.active then
+		return
+	end
+
+	refreshSpeedCharacter()
+	local character = speedState.character
+	local humanoid = speedState.humanoid
+	local root = speedState.root
+	if not (character and humanoid and root and character.Parent and root.Parent) then
+		return
+	end
+	if humanoid.Health <= 0 then
+		return
+	end
+
+	local now = os.clock()
+	if not speedState.handler and now >= speedState.handlerRetryAt then
+		speedState.handler = getMovementHandler(character)
+		speedState.handlerRetryAt = now + (speedState.handler and 0 or 0.5)
+	end
+
+	local moveDirection = humanoid.MoveDirection
+	local flat = Vector3.new(moveDirection.X, 0, moveDirection.Z)
+	if flat.Magnitude < 0.05 or not isHandlerControllable(speedState.handler) then
+		speedState.windowPosition = nil
+		speedState.windowDirection = nil
+		return
+	end
+
+	local direction = flat.Unit
+	local target = math.clamp(moveState.walkSpeed, 4, 400)
+
+	-- 0.4초 창 단위 실측 보정: 실제 이동 속도가 목표와 다르면 trim 을 조금씩 조정.
+	if speedState.windowPosition == nil
+		or speedState.windowDirection == nil
+		or (speedState.windowDirection.X * direction.X + speedState.windowDirection.Z * direction.Z) < 0.98 then
+		speedState.windowPosition = root.Position
+		speedState.windowTime = now
+		speedState.windowDirection = direction
+	else
+		local elapsed = now - speedState.windowTime
+		if elapsed >= 0.4 then
+			local delta = root.Position - speedState.windowPosition
+			local measured = (delta.X * direction.X + delta.Z * direction.Z) / elapsed
+			local errorValue = target - measured
+			if math.abs(errorValue) > math.max(1.5, target * 0.08) then
+				speedState.trim = math.clamp(speedState.trim + math.clamp(errorValue * 0.5, -10, 10), -30, 45)
+			end
+			speedState.windowPosition = root.Position
+			speedState.windowTime = now
+			speedState.windowDirection = direction
+		end
+	end
+
+	local command = math.max(0, speedCommandFor(target) + speedState.trim)
+	local stepDt = math.clamp(dt, 0, 0.1)
+	local step = direction * command * stepDt
+	if step.Magnitude > 0 then
+		character:PivotTo(character:GetPivot() + step)
+	end
+end)
+
+-- 캐릭터가 새로 스폰되면: 비행 정리 · 점프력 재적용 · 속도 컨트롤러는 자동 재바인딩.
+local movementRespawnConnection = LocalPlayer.CharacterAdded:Connect(function(character)
+	if flyState.active then
+		stopFly(true)
+	end
+
+	task.spawn(function()
+		local deadline = os.clock() + 6
+		repeat
+			task.wait(0.1)
+		until os.clock() >= deadline or getMovementHandler(character) ~= nil
+
+		if moveState.jumpDirty then
+			applyJumpPower()
+		end
+	end)
+end)
+
 env.__StaycationToolkitCleanup = function()
+	automationState.alive = false
+	local guard = getgenv().__StaycationHomeGuard
+	if guard then
+		guard.active = false
+		guard.allow = false
+	end
+	if flyState.active then
+		stopFly(true)
+	end
 	if spectateState.active then
 		stopSpectate(true)
+	end
+	if speedConnection then
+		pcall(function()
+			speedConnection:Disconnect()
+		end)
+		speedConnection = nil
+	end
+	if movementRespawnConnection then
+		pcall(function()
+			movementRespawnConnection:Disconnect()
+		end)
+		movementRespawnConnection = nil
 	end
 end
 
@@ -2168,6 +2692,1050 @@ local function goHome()
 	end
 
 	return false, string.format("Home 텔레포트 실패 — %s / %s", tostring(err), tostring(errFallback))
+end
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 모드 자동화 — Hide and Seek / Juice Party (포인트 수집 · 리워드 자동 구매)
+-- ─────────────────────────────────────────────────────────────────────────────
+local function automationLog(text)
+	text = tostring(text)
+	print("[auto] " .. text)
+	if autoConsole then
+		pcall(function()
+			autoConsole:Append(text)
+		end)
+	end
+end
+
+local function setAutomationPhase(text, quiet)
+	if automationState.lastPhase == text then
+		return
+	end
+	automationState.lastPhase = text
+	automationState.status = text
+	if not quiet then
+		automationLog(text)
+	end
+end
+
+-- 현재 place 의 모드 컨텍스트. Hide and Seek / Juice Party place 가 아니면 nil.
+local function getModeContext()
+	local envs = ReplicatedStorage:FindFirstChild("EnvironmentSystems")
+	if not envs then
+		return nil
+	end
+
+	local gameType = nil
+	if isAtPlace(PLACE.HideAndSeek_Playground) or isAtPlace(PLACE.HideAndSeek_Store) then
+		gameType = "HideAndSeek"
+	elseif isAtPlace(PLACE.JuiceParty) then
+		gameType = "JuiceParty"
+	elseif LocalPlayer:FindFirstChild("PointData_HideAndSeek") then
+		gameType = "HideAndSeek"
+	elseif LocalPlayer:FindFirstChild("PointData_JuiceParty") then
+		gameType = "JuiceParty"
+	end
+	if not gameType then
+		return nil
+	end
+
+	local envSystem = envs:FindFirstChild(gameType .. "GameSystem")
+	if not envSystem then
+		return nil
+	end
+	local system = getModeSystem(gameType)
+	return {
+		gameType = gameType,
+		envSystem = envSystem,
+		config = envSystem:FindFirstChild("Configuration"),
+		envEvents = envSystem:FindFirstChild("Events"),
+		events = system and system:FindFirstChild("Events"),
+	}
+end
+
+local function getContextRemote(ctx, name)
+	if not ctx then
+		return nil
+	end
+	local remote = ctx.events and ctx.events:FindFirstChild(name)
+	if remote then
+		return remote
+	end
+	return ctx.envEvents and ctx.envEvents:FindFirstChild(name)
+end
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 홈 텔레포트 방어
+-- 라운드 중·종료 후 클라이언트가 TeleportToHome:InvokeServer() 를 부르면 Home place 로
+-- 넘어가면서 툴킷이 통째로 언로드된다(실측: JP 라운드 중 AntiAFK Idled → Home).
+-- 게임 쪽 AntiAFK / 종료 메뉴가 호출하는 그 RemoteFunction 만 __namecall 에서 삼킨다.
+-- 훅은 클라이언트 세션당 1회만 설치하고, 상태는 getgenv() 공유 테이블에 두어
+-- live-reload 가 반복돼도 훅이 겹겹이 쌓이지 않게 한다(이전 런의 클로저가 남으면
+-- 꺼진 줄 알았던 차단이 계속 살아 있게 된다).
+-- ─────────────────────────────────────────────────────────────────────────────
+local genv = getgenv()
+genv.__StaycationHomeGuard = genv.__StaycationHomeGuard or {
+	installed = false,
+	active = false,
+	allow = false,
+	remotes = {},
+	blocks = 0,
+	lastBlockAt = 0,
+}
+local homeGuard = genv.__StaycationHomeGuard
+
+local function installHomeTeleportGuard()
+	if homeGuard.installed then
+		return true
+	end
+	local ok, err = pcall(function()
+		local original
+		original = hookmetamethod(game, "__namecall", function(self, ...)
+			if not homeGuard.active or homeGuard.allow then
+				return original(self, ...)
+			end
+			if homeGuard.remotes[self] and getnamecallmethod() == "InvokeServer" then
+				homeGuard.blocks = homeGuard.blocks + 1
+				homeGuard.lastBlockAt = os.clock()
+				return nil
+			end
+			return original(self, ...)
+		end)
+		homeGuard.original = original
+	end)
+	homeGuard.installed = ok and homeGuard.original ~= nil
+	if not homeGuard.installed then
+		automationLog("홈 텔레포트 방어 설치 실패: " .. tostring(err))
+	end
+	return homeGuard.installed
+end
+
+-- EnvironmentSystems.<GameType>GameSystem.Events.TeleportToHome 을 매번 다시 찾는다.
+-- place 이동이나 시스템 재생성으로 인스턴스가 갈리므로 참조를 캐시하지 않는다.
+local function refreshHomeGuardRemotes()
+	local remotes = {}
+	local envs = ReplicatedStorage:FindFirstChild("EnvironmentSystems")
+	if envs then
+		for _, system in ipairs(envs:GetChildren()) do
+			local events = system:FindFirstChild("Events")
+			local remote = events and events:FindFirstChild("TeleportToHome")
+			if remote then
+				remotes[remote] = true
+			end
+		end
+	end
+	homeGuard.remotes = remotes
+	homeGuard.active = automationState.autoJuiceParty or automationState.autoHideAndSeek
+	automationState.guardActive = homeGuard.active
+	return remotes
+end
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 텔레포트 생존 — Juice Party 는 라운드 종료 시 PlayAgain 로 다른 서버에 재배치된다
+-- (실측: PlayAgain → true 뒤 JobId 변경, getgenv() 초기화로 툴킷 언로드).
+-- queue_on_teleport 로 다음 클라이언트에서 툴킷을 다시 읽어 켜져 있던 자동화를 복원한다.
+-- 파일은 Real Workspace 기준 상대경로 (readfile 은 workspace 밖을 거부).
+--
+-- 실측 함정 3가지:
+--  1) 텔레포트 직후에는 Players.LocalPlayer 가 아직 nil 인 채로 큐 스크립트가 돈다.
+--     그대로 loadstring 하면 2364행(LocalPlayer.CharacterAdded)에서 죽고, 그 전에 연결한
+--     RenderStepped 가 남아 매 프레임 오류를 뿜었다 → LocalPlayer + IsLoaded 대기.
+--  2) queue_on_teleport 를 반복 호출하면 큐가 쌓여 부트스트랩이 여러 번 실행됐다
+--     (성공 실행을 뒤의 실패 실행이 cleanup 으로 꺼버림) → 소스가 바뀔 때만 clear+queue.
+--  3) 큐 실행 안에서 queue_on_teleport 를 부르면 같은 실행이 연쇄한다(실측 30연속 →
+--     Luau VM wedge) → 복원(applyRestoredAutomation)은 재큐하지 않고, 재큐는 정착 시간
+--     (REJOIN_SETTLE 30초) 뒤 워커가 일반 컨텍스트에서 한다.
+-- ─────────────────────────────────────────────────────────────────────────────
+local TOOLKIT_REJOIN_FILE = "staycation-toolkit.luau"
+local REJOIN_SETTLE = 30
+local function buildRejoinSource()
+	local flags = string.format(
+		"{ reward = %s, hideAndSeek = %s, juiceParty = %s }",
+		automationState.autoReward and "true" or "false",
+		automationState.autoHideAndSeek and "true" or "false",
+		automationState.autoJuiceParty and "true" or "false"
+	)
+	return string.format([[
+local Players = game:GetService("Players")
+local genv = getgenv()
+if genv.__StaycationRejoinHandled then
+	return
+end
+local waitDeadline = os.clock() + 45
+while not Players.LocalPlayer do
+	if os.clock() >= waitDeadline then
+		warn("[staycation-rejoin] LocalPlayer 대기 시간 초과")
+		return
+	end
+	task.wait(0.05)
+end
+local loadDeadline = os.clock() + 30
+while not game:IsLoaded() and os.clock() < loadDeadline do
+	task.wait(0.1)
+end
+if genv.__StaycationRejoinHandled then
+	return
+end
+genv.__StaycationRejoinHandled = true
+local okRead, src = pcall(readfile, %q)
+if not okRead or type(src) ~= "string" then
+	warn("[staycation-rejoin] readfile 실패: " .. tostring(src))
+	return
+end
+local chunk, compileErr = loadstring(src, "@staycation-toolkit-rejoin")
+if not chunk then
+	warn("[staycation-rejoin] compile 실패: " .. tostring(compileErr))
+	return
+end
+local okRun, runErr = pcall(chunk)
+if not okRun then
+	warn("[staycation-rejoin] 실행 실패: " .. tostring(runErr))
+	return
+end
+local t = getgenv().__StaycationToolkitTest
+if t then
+	local okRestore, restoreErr = pcall(t.applyRestoredAutomation, %s)
+	if not okRestore then
+		warn("[staycation-rejoin] 복원 실패: " .. tostring(restoreErr))
+		return
+	end
+	print("[staycation-rejoin] 복원 완료 — place " .. tostring(game.PlaceId))
+end
+]], TOOLKIT_REJOIN_FILE, flags)
+end
+
+-- 큐에는 최신 소스 1개만 유지한다 — 소스는 토글 상태가 바뀔 때만 달라진다.
+local function syncRejoinQueue()
+	local anyOn = automationState.autoReward or automationState.autoHideAndSeek or automationState.autoJuiceParty
+	local source = anyOn and buildRejoinSource() or nil
+	if source == automationState.rejoinSource then
+		if source == nil then
+			automationState.rejoinQueued = false
+		end
+		return
+	end
+	if os.clock() < automationState.rejoinNotBefore then
+		return
+	end
+	if type(clear_teleport_queue) == "function" then
+		pcall(clear_teleport_queue)
+	end
+	if source == nil or type(queue_on_teleport) ~= "function" then
+		automationState.rejoinSource = nil
+		automationState.rejoinQueued = false
+		automationState.rejoinAt = 0
+		return
+	end
+	local ok, err = pcall(queue_on_teleport, source)
+	if ok then
+		automationState.rejoinSource = source
+		automationState.rejoinQueued = true
+		automationState.rejoinAt = os.clock()
+	else
+		automationState.rejoinSource = nil
+		automationState.rejoinQueued = false
+		automationLog("재입장 큐 실패: " .. tostring(err):sub(1, 120))
+	end
+end
+
+local function applyRestoredAutomation(flags)
+	flags = type(flags) == "table" and flags or {}
+	if flags.reward then
+		automationState.autoReward = true
+	end
+	if flags.hideAndSeek then
+		automationState.autoHideAndSeek = true
+	end
+	if flags.juiceParty then
+		automationState.autoJuiceParty = true
+	end
+	automationState.lastPhase = nil
+	automationState.rewardNextTry = 0
+	automationState.rejoinSource = nil
+	automationState.rejoinQueued = false
+	automationState.rejoinNotBefore = os.clock() + REJOIN_SETTLE
+	installHomeTeleportGuard()
+	refreshHomeGuardRemotes()
+	automationLog(string.format(
+		"재입장 복원 — 리워드 %s · Hide and Seek %s · Juice Party %s",
+		automationState.autoReward and "ON" or "OFF",
+		automationState.autoHideAndSeek and "ON" or "OFF",
+		automationState.autoJuiceParty and "ON" or "OFF"
+	))
+end
+
+local function getConfigValue(config, name)
+	if not config then
+		return nil
+	end
+	local value = config:FindFirstChild(name)
+	if value == nil then
+		return nil
+	end
+	if value:IsA("ValueBase") then
+		return value.Value
+	end
+	return value
+end
+
+local function getModePoints(gameType)
+	local folder = LocalPlayer:FindFirstChild("PointData_" .. tostring(gameType))
+	if not folder then
+		return nil
+	end
+	local value = folder:GetAttribute("Point")
+	if type(value) == "number" then
+		return value
+	end
+	return tonumber(value)
+end
+
+local function getRewardData(gameType)
+	local system = getModeSystem(gameType)
+	local modules = system and system:FindFirstChild("Modules")
+	local moduleScript = modules and modules:FindFirstChild("RewardsData")
+	if not moduleScript then
+		return nil
+	end
+	local ok, data = pcall(require, moduleScript)
+	if ok and type(data) == "table" and type(data.SkinIDs) == "table" then
+		return data
+	end
+	return nil
+end
+
+local function getRewardList(gameType)
+	local data = getRewardData(gameType)
+	if not data then
+		return nil
+	end
+	local list = {}
+	for cost, skinName in pairs(data.SkinIDs) do
+		local numericCost = tonumber(cost)
+		if numericCost and type(skinName) == "string" then
+			list[#list + 1] = { cost = numericCost, name = skinName }
+		end
+	end
+	table.sort(list, function(a, b)
+		return a.cost < b.cost
+	end)
+	return list
+end
+
+local skinCollectionModule = nil
+local skinCollectionResolved = false
+
+local function getSkinCollectionModule()
+	if skinCollectionResolved then
+		return skinCollectionModule
+	end
+	skinCollectionResolved = true
+	local systems = getPlayerSystems()
+	local collection = systems and systems:FindFirstChild("SkinCollectionSystem")
+	local modules = collection and collection:FindFirstChild("Modules")
+	local moduleScript = modules and modules:FindFirstChild("SkinCollectionDataHandler")
+	if moduleScript then
+		local ok, module = pcall(require, moduleScript)
+		if ok and type(module) == "table" then
+			skinCollectionModule = module
+		end
+	end
+	return skinCollectionModule
+end
+
+local function isSkinCollected(skinName)
+	if type(skinName) ~= "string" then
+		return false
+	end
+	local module = getSkinCollectionModule()
+	if module then
+		local ok, result = pcall(function()
+			local handler = module.new(LocalPlayer)
+			if not handler then
+				return nil
+			end
+			return handler:FindSkin(skinName)
+		end)
+		if ok then
+			return result ~= nil and result ~= false
+		end
+	end
+	return isOwned(skinName)
+end
+
+local function refreshRewardReport(ctx)
+	ctx = ctx or getModeContext()
+	if not ctx then
+		automationLog("현재 place에는 포인트/리워드 시스템이 없습니다.")
+		return
+	end
+	local point = getModePoints(ctx.gameType)
+	local list = getRewardList(ctx.gameType)
+	local getReward = getContextRemote(ctx, "GetReward")
+	if not list then
+		automationLog(string.format("%s RewardsData 를 읽지 못했습니다.", ctx.gameType))
+		return
+	end
+	if not getReward then
+		automationLog(string.format("%s GetReward 리모트를 찾지 못했습니다.", ctx.gameType))
+		return
+	end
+	if type(point) ~= "number" then
+		automationLog(string.format("%s 포인트 폴더가 아직 없습니다.", ctx.gameType))
+		return
+	end
+
+	automationLog(string.format("── %s 리워드 목록 · 잔액 %d 포인트 ──", ctx.gameType, point))
+	for _, entry in ipairs(list) do
+		local owned = isSkinCollected(entry.name)
+		local stateText
+		if owned then
+			stateText = "보유"
+		elseif point >= entry.cost then
+			stateText = "구매 가능"
+		else
+			stateText = "잔액 부족"
+		end
+		automationLog(string.format("  %d · %s — %s", entry.cost, entry.name, stateText))
+	end
+end
+
+-- 잔액이 되는 가장 싼 미보유 리워드를 2.3초 간격으로 하나씩 구매한다.
+local function processAutoReward(ctx)
+	if not automationState.autoReward or not ctx then
+		return
+	end
+	local now = os.clock()
+	if now < automationState.rewardNextTry then
+		return
+	end
+	if now - automationState.rewardLastInvoke < 2.2 then
+		return
+	end
+
+	local point = getModePoints(ctx.gameType)
+	if type(point) ~= "number" then
+		return
+	end
+	local list = getRewardList(ctx.gameType)
+	if not list then
+		return
+	end
+	local getReward = getContextRemote(ctx, "GetReward")
+	if not getReward then
+		return
+	end
+
+	for _, entry in ipairs(list) do
+		if point < entry.cost then
+			break -- 오름차순 정렬이므로 이후 리워드도 전부 잔액 부족
+		end
+		local blockedUntil = automationState.rewardBlockedUntil[entry.cost]
+		if blockedUntil and now < blockedUntil then
+			continue
+		end
+		if isSkinCollected(entry.name) then
+			continue
+		end
+
+		automationState.rewardLastInvoke = now
+		automationState.rewardNextTry = now + 2.3
+		local ok, result = pcall(function()
+			return getReward:InvokeServer(entry.cost)
+		end)
+		if ok and result then
+			automationState.rewardBlockedUntil[entry.cost] = nil
+			automationState.rewardLastInvoke = os.clock()
+			automationLog(string.format("리워드 구매 성공 — %s (%d 포인트)", entry.name, entry.cost))
+		elseif ok then
+			automationState.rewardBlockedUntil[entry.cost] = now + 30
+			automationLog(string.format(
+				"리워드 구매 거부 — %s (%d 포인트) · 잔액 %d · 30초 후 재시도",
+				entry.name,
+				entry.cost,
+				point
+			))
+		else
+			automationState.rewardBlockedUntil[entry.cost] = now + 30
+			automationLog(string.format(
+				"리워드 구매 오류 — %s (%d 포인트): %s",
+				entry.name,
+				entry.cost,
+				tostring(result):sub(1, 120)
+			))
+		end
+		return
+	end
+
+	automationState.rewardNextTry = now + 2.0
+end
+
+local function decodePlayerIdSet(raw)
+	local set = {}
+	if type(raw) == "table" then
+		for _, id in ipairs(raw) do
+			set[tonumber(id) or id] = true
+		end
+		return set
+	end
+	if type(raw) ~= "string" then
+		return set
+	end
+	local ok, decoded = pcall(function()
+		return HttpService:JSONDecode(raw)
+	end)
+	if ok and type(decoded) == "table" then
+		for _, id in ipairs(decoded) do
+			set[tonumber(id) or id] = true
+		end
+	end
+	return set
+end
+
+-- Hide and Seek: 탐정이면 아직 못 찾은 히더 옆으로 PivotTo → FindHider:InvokeServer.
+-- 라운드는 서버가 자동으로 다시 시작하므로 PlayAgain 호출/텔레포트가 필요 없다.
+local function processAutoHideAndSeek(ctx)
+	if not automationState.autoHideAndSeek then
+		return
+	end
+	if not ctx or ctx.gameType ~= "HideAndSeek" then
+		return
+	end
+	local config = ctx.config
+	if not config then
+		setAutomationPhase("Hide and Seek: Configuration 없음")
+		return
+	end
+
+	local started = getConfigValue(config, "IsGameStarted") == true
+	local ended = getConfigValue(config, "IsGameEnded") == true
+	if ended then
+		automationState.hsPending = nil
+		setAutomationPhase("Hide and Seek: 라운드 종료 — 다음 라운드 자동 시작 대기")
+		return
+	end
+	if not started then
+		automationState.hsPending = nil
+		setAutomationPhase("Hide and Seek: 라운드 시작 대기")
+		return
+	end
+	if not isJoinedGameAttribute() then
+		automationState.hsPending = nil
+		setAutomationPhase("Hide and Seek: 관전 상태 — 다음 라운드 합류 대기")
+		return
+	end
+
+	local detectiveSet = decodePlayerIdSet(getConfigValue(config, "DetectivePlayerIDs"))
+	local myUserId = LocalPlayer.UserId
+	if not detectiveSet[myUserId] then
+		automationState.hsPending = nil
+		setAutomationPhase("Hide and Seek: 히더 역할 — 다음 라운드까지 대기")
+		return
+	end
+	if getConfigValue(config, "AreDetectivesAwake") ~= true then
+		automationState.hsPending = nil
+		setAutomationPhase("Hide and Seek: 탐정 등장(AreDetectivesAwake) 대기")
+		return
+	end
+
+	local findHider = getContextRemote(ctx, "FindHider")
+	if not findHider then
+		setAutomationPhase("Hide and Seek: FindHider 리모트 없음")
+		return
+	end
+
+	local now = os.clock()
+	local pending = automationState.hsPending
+	if pending then
+		if now - pending.pivotAt < 0.26 then
+			return
+		end
+		local char, root = getCharacter()
+		local target = pending.target
+		local targetChar = target and target.Character
+		local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
+		local targetHumanoid = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
+		if not char or not root or not targetRoot or not targetHumanoid or targetHumanoid.Health <= 0 then
+			automationState.hsPending = nil
+			if target then
+				automationState.hsFailedUntil[target.UserId] = now + 2
+			end
+			return
+		end
+
+		local distance = (targetRoot.Position - root.Position).Magnitude
+		if distance > 19 then
+			if pending.repivots < 3 then
+				pcall(function()
+					char:PivotTo(CFrame.new(targetRoot.Position + Vector3.new(6, 0, 0)))
+				end)
+				pending.pivotAt = now
+				pending.repivots = pending.repivots + 1
+				return
+			end
+			automationState.hsPending = nil
+			automationState.hsFailedUntil[target.UserId] = now + 3
+			return
+		end
+
+		automationState.hsPending = nil
+		automationState.hsLastFind = now
+		local ok, result = pcall(function()
+			return findHider:InvokeServer(target)
+		end)
+		if ok and result then
+			automationState.hsFinds = automationState.hsFinds + 1
+			automationLog(string.format(
+				"히더 발견 — %s (누적 %d회 · 잔액 %s 포인트)",
+				target.Name,
+				automationState.hsFinds,
+				tostring(getModePoints("HideAndSeek"))
+			))
+		elseif ok then
+			automationState.hsFailedUntil[target.UserId] = now + 4
+			automationLog(string.format(
+				"FindHider 거부 — %s (거리 %.1f · 잔액 %s)",
+				target.Name,
+				distance,
+				tostring(getModePoints("HideAndSeek"))
+			))
+		else
+			automationState.hsFailedUntil[target.UserId] = now + 4
+			automationLog(string.format("FindHider 오류 — %s: %s", target.Name, tostring(result):sub(1, 120)))
+		end
+		return
+	end
+
+	if now - automationState.hsLastFind < 0.4 then
+		return
+	end
+
+	local foundSet = decodePlayerIdSet(getConfigValue(config, "FoundHiderPlayerIDs"))
+	local target = nil
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer
+			and not detectiveSet[player.UserId]
+			and not foundSet[player.UserId]
+			and (automationState.hsFailedUntil[player.UserId] or 0) <= now then
+			local joinedAttr = player:GetAttribute("IsJoinedThisGame")
+			local character = player.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			if joinedAttr ~= false
+				and joinedAttr ~= "No"
+				and root
+				and humanoid
+				and humanoid.Health > 0 then
+				target = player
+				break
+			end
+		end
+	end
+
+	if not target then
+		setAutomationPhase("Hide and Seek: 찾을 히더 없음 — 대기", true)
+		return
+	end
+
+	local char, root = getCharacter()
+	if not char or not root then
+		setAutomationPhase("Hide and Seek: 캐릭터 없음 — 리스폰 대기", true)
+		return
+	end
+	local targetRoot = target.Character:FindFirstChild("HumanoidRootPart")
+	if not targetRoot then
+		automationState.hsFailedUntil[target.UserId] = now + 2
+		return
+	end
+
+	setAutomationPhase("Hide and Seek: 탐정 — 히더 탐색 중")
+	pcall(function()
+		char:PivotTo(CFrame.new(targetRoot.Position + Vector3.new(6, 0, 0)))
+	end)
+	automationState.hsPending = { target = target, pivotAt = now, repivots = 0 }
+end
+
+local strawHandlerModule = nil
+local strawHandlerResolved = false
+
+local function getStrawHandlerModule()
+	if strawHandlerResolved then
+		return strawHandlerModule
+	end
+	strawHandlerResolved = true
+	local systems = getPlayerSystems()
+	local shootSystem = systems and systems:FindFirstChild("ShootJuiceSystem")
+	local strawSystem = shootSystem and shootSystem:FindFirstChild("StrawSystem")
+	local modules = strawSystem and strawSystem:FindFirstChild("Modules")
+	local moduleScript = modules and modules:FindFirstChild("ShootJuiceStrawHandler")
+	if moduleScript then
+		local ok, module = pcall(require, moduleScript)
+		if ok and type(module) == "table" then
+			strawHandlerModule = module
+		end
+	end
+	return strawHandlerModule
+end
+
+local shotReplicationModule = nil
+local shotReplicationResolved = false
+
+local function getShotReplicationModule()
+	if shotReplicationResolved then
+		return shotReplicationModule
+	end
+	shotReplicationResolved = true
+	local systems = getPlayerSystems()
+	local shootSystem = systems and systems:FindFirstChild("ShootJuiceSystem")
+	local styleSystem = shootSystem and shootSystem:FindFirstChild("JuiceShootingStyleSystem")
+	local modules = styleSystem and styleSystem:FindFirstChild("Modules")
+	local moduleScript = modules and modules:FindFirstChild("ShotReplicationHandler")
+	if moduleScript then
+		local ok, module = pcall(require, moduleScript)
+		if ok and type(module) == "table" then
+			shotReplicationModule = module
+		end
+	end
+	return shotReplicationModule
+end
+
+local function findNearestEnemy()
+	local character, root = getCharacter()
+	if not character or not root then
+		return nil, nil, nil
+	end
+	local myTeam = LocalPlayer.Team
+	local best, bestRoot, bestDistance = nil, nil, nil
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer and player.Character then
+			local sameTeam = myTeam ~= nil and player.Team == myTeam
+			if not sameTeam then
+				local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+				local otherRoot = player.Character:FindFirstChild("HumanoidRootPart")
+				if humanoid and humanoid.Health > 0 and otherRoot then
+					local distance = (otherRoot.Position - root.Position).Magnitude
+					if not bestDistance or distance < bestDistance then
+						best, bestRoot, bestDistance = player, otherRoot, distance
+					end
+				end
+			end
+		end
+	end
+	return best, bestRoot, bestDistance
+end
+
+-- 목표와 같은 높이의 바닥을 찾아 안전하게 붙을 좌표를 고른다.
+-- 발밑에 바닥이 없으면(공중/맵 밖) 목표 위치 +2 로 폴백 — 낙사 방지.
+local function findSafePivot(targetRoot, distance)
+	local origin = targetRoot.Position
+	local excluded = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player.Character then
+			excluded[#excluded + 1] = player.Character
+		end
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = excluded
+	local offsets = {
+		Vector3.new(distance, 0, 0),
+		Vector3.new(-distance, 0, 0),
+		Vector3.new(0, 0, distance),
+		Vector3.new(0, 0, -distance),
+		Vector3.new(distance * 0.7, 0, distance * 0.7),
+		Vector3.new(-distance * 0.7, 0, -distance * 0.7),
+		Vector3.new(distance * 0.7, 0, -distance * 0.7),
+		Vector3.new(-distance * 0.7, 0, distance * 0.7),
+	}
+	for _, offset in ipairs(offsets) do
+		local probe = origin + offset + Vector3.new(0, 6, 0)
+		local hit = workspace:Raycast(probe, Vector3.new(0, -14, 0), params)
+		if hit then
+			local instance = hit.Instance
+			local solidFloor = instance ~= nil
+				and (instance:IsA("Terrain") or (instance:IsA("BasePart") and instance.Anchored))
+			if solidFloor and math.abs(hit.Position.Y - origin.Y) <= 6 then
+				return hit.Position + Vector3.new(0, 3, 0)
+			end
+		end
+	end
+	return origin + Vector3.new(0, 2, 0)
+end
+
+-- Juice Party: 가장 가까운 상대 팀 생존자 옆(안전한 바닥)으로 PivotTo → 0.42초 대기 →
+-- ShotReplicationHandler:SendShot(발사점, 조준 방향, 서버 시각). 0.34초 간격.
+local function processAutoJuiceParty(ctx)
+	if not automationState.autoJuiceParty then
+		return
+	end
+	if not ctx or ctx.gameType ~= "JuiceParty" then
+		return
+	end
+	local config = ctx.config
+	if not config then
+		setAutomationPhase("Juice Party: Configuration 없음")
+		return
+	end
+
+	local started = getConfigValue(config, "IsGameStarted") == true
+	local ended = getConfigValue(config, "IsGameEnded") == true
+	if ended then
+		-- 관전자(joined=No)는 PlayAgain 를 누르지 않는다 — 실측: 관전 상태에서 누르면
+		-- 같은 관전 상태로 새 서버에 재배치되어 라운드에 합류하지 못한다. 관전자는 게임이
+		-- 다음 라운드 시작 시 자동 합류시킨다.
+		if not isJoinedGameAttribute() then
+			automationState.jpEndToken = nil
+			automationState.jpPlayAgainPending = false
+			setAutomationPhase("Juice Party: 라운드 종료 — 관전자 대기")
+			return
+		end
+		-- 라운드 종료: 참가자를 그대로 두면 클라이언트가 Home 으로 넘겨 툴킷이 언로드된다.
+		-- 종료 메뉴의 PlayAgain 버튼과 같은 신호를 라운드당 1회 보내 다음 라운드에 남는다.
+		-- (RemoteFunction:InvokeServer 는 서버가 응답하지 않으면 영원히 yield 하므로
+		--  워커 루프를 막지 않도록 별도 스레드에서 호출한다.)
+		local token = string.format(
+			"%s|%s",
+			tostring(getConfigValue(config, "GameEndTime")),
+			tostring(getConfigValue(config, "GameStartTime"))
+		)
+		if automationState.jpEndToken ~= token then
+			automationState.jpEndToken = token
+			automationState.jpPlayAgainPending = true
+			automationState.jpPlayAgainAt = os.clock() + 0.6
+			automationState.jpPlayAgainTries = 0
+		end
+		if automationState.jpPlayAgainPending and os.clock() >= automationState.jpPlayAgainAt then
+			automationState.jpPlayAgainPending = false
+			automationState.jpPlayAgainTries = automationState.jpPlayAgainTries + 1
+			local attempt = automationState.jpPlayAgainTries
+			syncRejoinQueue()
+			local playAgain = getContextRemote(ctx, "PlayAgain")
+			if playAgain then
+				task.spawn(function()
+					local okInvoke, result = pcall(function()
+						return playAgain:InvokeServer()
+					end)
+					automationState.jpPlayAgainCount = automationState.jpPlayAgainCount + 1
+					automationLog(string.format(
+						"라운드 종료 — PlayAgain #%d 호출: %s",
+						attempt,
+						okInvoke and tostring(result) or ("오류 " .. tostring(result):sub(1, 120))
+					))
+					if okInvoke and not result and attempt < 5 then
+						automationState.jpPlayAgainAt = os.clock() + 4
+						automationState.jpPlayAgainPending = true
+					end
+				end)
+			else
+				automationLog("라운드 종료 — PlayAgain 리모트 없음")
+			end
+		end
+		setAutomationPhase("Juice Party: 라운드 종료 — 다음 라운드 대기")
+		return
+	end
+	if not started then
+		setAutomationPhase("Juice Party: 라운드 시작 대기")
+		return
+	end
+	if not isJoinedGameAttribute() then
+		setAutomationPhase("Juice Party: 관전 상태 — 다음 라운드 합류 대기")
+		return
+	end
+
+	local rawTeamPoints = getConfigValue(config, "TeamPoints")
+	local teamPointsText = type(rawTeamPoints) == "string" and rawTeamPoints or tostring(rawTeamPoints)
+	if automationState.jpLastTeamPoints ~= nil and teamPointsText ~= automationState.jpLastTeamPoints then
+		automationLog(string.format("팀 점수 갱신 — %s → %s", tostring(automationState.jpLastTeamPoints), teamPointsText))
+	end
+	automationState.jpLastTeamPoints = teamPointsText
+
+	local char, root = getCharacter()
+	if not char or not root then
+		setAutomationPhase("Juice Party: 사망/리스폰 대기", true)
+		return
+	end
+
+	local now = os.clock()
+	if now < automationState.jpWaitUntil then
+		return
+	end
+
+	local target, targetRoot, distance = findNearestEnemy()
+	if not target or not targetRoot then
+		setAutomationPhase("Juice Party: 적 없음 — 대기", true)
+		return
+	end
+
+	if distance > 26 then
+		local pivotPosition = findSafePivot(targetRoot, 10)
+		pcall(function()
+			char:PivotTo(CFrame.new(pivotPosition))
+		end)
+		automationState.jpWaitUntil = now + 0.42
+		setAutomationPhase("Juice Party: 적 추격 — PivotTo", true)
+		return
+	end
+
+	local strawHandler = getStrawHandlerModule()
+	local shotReplication = getShotReplicationModule()
+	if not strawHandler then
+		setAutomationPhase("Juice Party: ShootJuiceStrawHandler 없음")
+		return
+	end
+	if not shotReplication then
+		setAutomationPhase("Juice Party: ShotReplicationHandler 없음")
+		return
+	end
+
+	local okPoint, shootPoint = pcall(function()
+		return strawHandler:GetShootPointOfStraw(char)
+	end)
+	if not okPoint or not shootPoint then
+		return
+	end
+
+	local aim = targetRoot.Position + Vector3.new(0, 0.5, 0)
+	local direction = aim - shootPoint
+	if direction.Magnitude < 0.01 then
+		return
+	end
+	direction = direction.Unit
+
+	setAutomationPhase("Juice Party: 교전 — SendShot", true)
+	pcall(function()
+		shotReplication:SendShot(shootPoint, direction, workspace:GetServerTimeNow())
+	end)
+	automationState.jpWaitUntil = now + 0.34
+end
+
+local function updateAutomationStatus(ctx)
+	if not automationStatusLabel then
+		return
+	end
+	local lines = {}
+	if ctx then
+		local point = getModePoints(ctx.gameType)
+		local joined = isJoinedGameAttribute()
+		local teamText = ""
+		if ctx.gameType == "JuiceParty" and LocalPlayer.Team then
+			teamText = " · 팀 " .. LocalPlayer.Team.Name
+		end
+		lines[#lines + 1] = string.format(
+			"모드 %s · place %d · 잔액 %s 포인트 · 참여 %s%s",
+			ctx.gameType,
+			game.PlaceId,
+			type(point) == "number" and tostring(point) or "-",
+			joined and "O" or "X",
+			teamText
+		)
+	else
+		lines[#lines + 1] = "현재 place에는 모드 시스템이 없습니다 (Hide and Seek / Juice Party place에서 동작)."
+	end
+	lines[#lines + 1] = string.format(
+		"자동: 리워드 %s · Hide and Seek %s · Juice Party %s",
+		automationState.autoReward and "ON" or "OFF",
+		automationState.autoHideAndSeek and "ON" or "OFF",
+		automationState.autoJuiceParty and "ON" or "OFF"
+	)
+	lines[#lines + 1] = string.format(
+		"홈 텔레포트 방어: %s · 차단 %d회 · 재입장 큐: %s",
+		homeGuard.active and "ON" or "OFF",
+		homeGuard.blocks,
+		automationState.rejoinQueued and "대기" or "없음"
+	)
+	lines[#lines + 1] = "상태: " .. tostring(automationState.status or "-")
+	local text = table.concat(lines, "\n")
+	if text ~= automationState.lastStatusText then
+		automationState.lastStatusText = text
+		pcall(function()
+			automationStatusLabel:Set(text)
+		end)
+	end
+end
+
+local function setAutoReward(enabled)
+	enabled = enabled == true
+	automationState.autoReward = enabled
+	automationState.rewardNextTry = 0
+	automationState.rewardBlockedUntil = {}
+	syncRejoinQueue()
+	automationLog(enabled and "리워드 자동 구매 ON" or "리워드 자동 구매 OFF")
+end
+
+local function setAutoHideAndSeek(enabled)
+	enabled = enabled == true
+	automationState.autoHideAndSeek = enabled
+	automationState.hsPending = nil
+	automationState.hsLastFind = 0
+	automationState.hsFailedUntil = {}
+	automationState.lastPhase = nil
+	if enabled then
+		installHomeTeleportGuard()
+	end
+	refreshHomeGuardRemotes()
+	syncRejoinQueue()
+	automationLog(enabled and "Hide and Seek 자동 ON" or "Hide and Seek 자동 OFF")
+end
+
+local function setAutoJuiceParty(enabled)
+	enabled = enabled == true
+	automationState.autoJuiceParty = enabled
+	automationState.jpWaitUntil = 0
+	automationState.jpLastTeamPoints = nil
+	automationState.jpEndToken = nil
+	automationState.jpPlayAgainPending = false
+	automationState.jpPlayAgainTries = 0
+	automationState.lastPhase = nil
+	if enabled then
+		installHomeTeleportGuard()
+	end
+	refreshHomeGuardRemotes()
+	syncRejoinQueue()
+	automationLog(enabled and "Juice Party 자동 ON" or "Juice Party 자동 OFF")
+end
+
+local function startAutomationWorker()
+	task.spawn(function()
+		while automationState.alive do
+			local ok, err = pcall(function()
+				local ctx = getModeContext()
+				local now = os.clock()
+				if now - automationState.lastGuardRefresh >= 1 then
+					automationState.lastGuardRefresh = now
+					refreshHomeGuardRemotes()
+					syncRejoinQueue()
+					if homeGuard.blocks ~= automationState.homeBlockedSeen then
+						automationState.homeBlockedSeen = homeGuard.blocks
+						automationLog(string.format(
+							"홈 텔레포트 차단 — 자동화 유지 (누적 %d회)",
+							homeGuard.blocks
+						))
+					end
+				end
+				if automationState.autoReward then
+					processAutoReward(ctx)
+				end
+				if automationState.autoHideAndSeek and ctx and ctx.gameType == "HideAndSeek" then
+					processAutoHideAndSeek(ctx)
+				end
+				if automationState.autoJuiceParty and ctx and ctx.gameType == "JuiceParty" then
+					processAutoJuiceParty(ctx)
+				end
+				if now - automationState.lastStatusUpdate >= 0.75 then
+					automationState.lastStatusUpdate = now
+					updateAutomationStatus(ctx)
+				end
+			end)
+			if not ok then
+				local now = os.clock()
+				if now - automationState.lastErrorLog > 5 then
+					automationState.lastErrorLog = now
+					automationLog("자동화 워커 오류: " .. tostring(err):sub(1, 160))
+				end
+			end
+			task.wait(0.08)
+		end
+	end)
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -2506,7 +4074,116 @@ FlingConsole = FlingTab:CreateConsole({
 	maxLines = 200,
 })
 
--- ── 탭 3: 텔레포트 ───────────────────────────────────────────────────────────
+-- ── 탭 3: 이동 (이동 속도 · 점프력 · 비행) ───────────────────────────────────
+local MoveTab = Window:CreateTab({ name = "이동" })
+local MoveConsole
+local WalkSpeedSlider
+local JumpPowerSlider
+
+moveLog = function(text)
+	print("[move] " .. text)
+	pcall(function()
+		MoveConsole:Append(text)
+	end)
+end
+
+MoveTab:CreateText({
+	name = "게임 이동 방식",
+	text = "이 게임은 Humanoid.WalkSpeed 가 아니라 자체 레그 앵커 컨트롤러(CharacterMovementHandler)로 걷습니다. 이 탭은 그 위에 속도·점프력·비행을 직접 겁니다.",
+})
+
+MoveTab:CreateDivider({ text = "속도 · 점프력" })
+
+WalkSpeedSlider = MoveTab:CreateSlider({
+	name = "이동 속도",
+	description = "걸을 때 목표 속도(studs/s). 게임 자연 이동은 약 10 studs/s.",
+	range = { 8, 250 },
+	increment = 1,
+	value = moveState.walkSpeed,
+	suffix = " studs/s",
+	callback = function(value)
+		moveState.walkSpeed = value
+		speedState.trim = 0
+	end,
+})
+
+JumpPowerSlider = MoveTab:CreateSlider({
+	name = "점프력",
+	description = "SkinModule.JumpPower (게임 기본 13). 점프 높이 ∝ 값² — 실측 13→5.9, 26→24.6, 39→54.7 스터드.",
+	range = { 1, 50 },
+	increment = 1,
+	value = moveState.jumpPower,
+	suffix = "",
+	callback = function(value)
+		moveState.jumpPower = value
+		moveState.jumpDirty = true
+		applyJumpPower()
+	end,
+})
+
+MoveTab:CreateButton({
+	name = "속도 · 점프력 기본값으로",
+	description = "이동 속도 16 studs/s · 점프력 13 으로 되돌립니다.",
+	callback = function()
+		moveState.walkSpeed = 16
+		moveState.jumpPower = 13
+		speedState.trim = 0
+		pcall(function()
+			WalkSpeedSlider:Set(16, true)
+		end)
+		pcall(function()
+			JumpPowerSlider:Set(13, true)
+		end)
+		applyJumpPower()
+		moveLog("이동 속도 16 · 점프력 13 으로 되돌렸습니다.")
+	end,
+})
+
+MoveTab:CreateDivider({ text = "비행 (Fly)" })
+
+MoveTab:CreateSlider({
+	name = "비행 속도",
+	description = "비행 중 WASD 이동 속도(studs/s).",
+	range = { 10, 400 },
+	increment = 1,
+	value = moveState.flySpeed,
+	suffix = " studs/s",
+	callback = function(value)
+		moveState.flySpeed = value
+	end,
+})
+
+moveState.flyToggle = MoveTab:CreateToggle({
+	name = "비행 (Fly) 켜기",
+	description = "WASD = 카메라 기준 이동 · Space = 상승 · LeftCtrl = 하강. 끄면 아래 지면으로 착지합니다.",
+	value = false,
+	callback = function(value)
+		if value then
+			local ok, message = startFly()
+			if ok then
+				moveLog(string.format("비행 시작 — WASD(카메라 기준) · Space 상승 · LeftCtrl 하강 · %.0f studs/s", moveState.flySpeed))
+			else
+				moveLog("비행 실패 — " .. tostring(message))
+				pcall(function()
+					moveState.flyToggle:Set(false, true)
+				end)
+			end
+		else
+			stopFly()
+		end
+	end,
+})
+
+MoveTab:CreateDivider({ text = "로그" })
+
+MoveConsole = MoveTab:CreateConsole({
+	name = "이동 로그",
+	height = 150,
+	follow = true,
+	maxLines = 200,
+})
+
+-- ── 탭 4: 텔레포트 ───────────────────────────────────────────────────────────
 local TeleportTab = Window:CreateTab({ name = "텔레포트" })
 local TeleportConsole
 
@@ -2620,6 +4297,70 @@ TeleportConsole = TeleportTab:CreateConsole({
 	maxLines = 200,
 })
 
+-- ── 탭 5: 모드 자동화 (포인트 · 리워드) ──────────────────────────────────────
+local AutoTab = Window:CreateTab({ name = "모드 자동화" })
+
+AutoTab:CreateText({
+	name = "Hide and Seek · Juice Party",
+	text = "모드 place(Playground / Store / Juice Party)에서 포인트를 자동으로 모으고 리워드를 구매합니다. 리워드 구매는 PointData 폴더와 GetReward 리모트가 있으면 동작합니다.",
+})
+
+automationStatusLabel = AutoTab:CreateText({
+	name = "현재 상태",
+	text = "상태 확인 중...",
+})
+
+AutoTab:CreateDivider({ text = "리워드" })
+
+AutoTab:CreateToggle({
+	name = "리워드 자동 구매",
+	description = "잔액이 되는 가장 싼 미보유 리워드부터 GetReward:InvokeServer(cost) 로 구매합니다. 호출 간격 2.3초, 서버 거부 시 30초 뒤 재시도.",
+	value = false,
+	callback = function(value)
+		setAutoReward(value)
+	end,
+})
+
+AutoTab:CreateButton({
+	name = "리워드 목록 · 잔액 확인",
+	description = "현재 모드의 RewardsData 와 잔액, 보유 여부를 로그에 출력합니다.",
+	callback = function()
+		refreshRewardReport(getModeContext())
+	end,
+})
+
+AutoTab:CreateDivider({ text = "Hide and Seek" })
+
+AutoTab:CreateToggle({
+	name = "Hide and Seek 자동 (탐정 → 히더 찾기)",
+	description = "AreDetectivesAwake 가 켜진 라운드에서 탐정이면 아직 못 찾은 히더 옆으로 PivotTo → FindHider:InvokeServer. 히더 역할이면 라운드 종료까지 대기. 라운드는 서버가 자동으로 재시작합니다.",
+	value = false,
+	callback = function(value)
+		setAutoHideAndSeek(value)
+	end,
+})
+
+AutoTab:CreateDivider({ text = "Juice Party" })
+
+AutoTab:CreateToggle({
+	name = "Juice Party 자동 (적 추적 사격)",
+	description = "가장 가까운 상대 팀 생존자 옆으로 PivotTo → 0.4초 뒤 ShotReplicationHandler:SendShot. 사망 시 리스폰을 기다렸다가 재개합니다.",
+	value = false,
+	callback = function(value)
+		setAutoJuiceParty(value)
+	end,
+})
+
+AutoTab:CreateDivider({ text = "로그" })
+
+AutoConsole = AutoTab:CreateConsole({
+	name = "자동화 로그",
+	height = 170,
+	follow = true,
+	maxLines = 200,
+})
+autoConsole = AutoConsole
+
 -- ── 초기화 ───────────────────────────────────────────────────────────────────
 refreshPlayerList()
 
@@ -2627,6 +4368,13 @@ pcall(function()
 	TeleportConsole:Append(string.format("현재 place: %s (%d)", currentPlaceLabel(), game.PlaceId))
 	TeleportConsole:Append("모드 입장 전 스킨 조건은 자동으로 맞춥니다.")
 end)
+
+startAutomationWorker()
+updateAutomationStatus(getModeContext())
+
+installHomeTeleportGuard()
+refreshHomeGuardRemotes()
+syncRejoinQueue()
 
 -- 콘솔에서 검증할 수 있게 노출
 env.__StaycationToolkitTest = {
@@ -2644,6 +4392,13 @@ env.__StaycationToolkitTest = {
 	startSpectate = startSpectate,
 	stopSpectate = stopSpectate,
 	spectateState = spectateState,
+	moveState = moveState,
+	flyState = flyState,
+	speedState = speedState,
+	startFly = startFly,
+	stopFly = stopFly,
+	applyJumpPower = applyJumpPower,
+	getMovementHandler = getMovementHandler,
 	formatPlayer = formatPlayer,
 	runCollect = runCollect,
 	collectOne = collectOne,
@@ -2658,6 +4413,26 @@ env.__StaycationToolkitTest = {
 	goHome = goHome,
 	getPushEvent = getPushEvent,
 	AUTO_COLLECT_SOURCE = AUTO_COLLECT_SOURCE,
+	automationState = automationState,
+	homeGuard = homeGuard,
+	installHomeTeleportGuard = installHomeTeleportGuard,
+	refreshHomeGuardRemotes = refreshHomeGuardRemotes,
+	syncRejoinQueue = syncRejoinQueue,
+	buildRejoinSource = buildRejoinSource,
+	applyRestoredAutomation = applyRestoredAutomation,
+	getModeContext = getModeContext,
+	getModePoints = getModePoints,
+	getRewardData = getRewardData,
+	getRewardList = getRewardList,
+	isSkinCollected = isSkinCollected,
+	refreshRewardReport = refreshRewardReport,
+	setAutoReward = setAutoReward,
+	setAutoHideAndSeek = setAutoHideAndSeek,
+	setAutoJuiceParty = setAutoJuiceParty,
+	processAutoReward = processAutoReward,
+	processAutoHideAndSeek = processAutoHideAndSeek,
+	processAutoJuiceParty = processAutoJuiceParty,
+	updateAutomationStatus = updateAutomationStatus,
 }
 
 Window:Notify({
@@ -2665,5 +4440,10 @@ Window:Notify({
 	content = string.format("%s · 보유 %s종 — 준비 완료", currentPlaceLabel(), tostring(ownedCount)),
 })
 
-print("[staycation-toolkit] loaded — place " .. tostring(game.PlaceId) .. " (" .. currentPlaceLabel() .. ")")
+print(string.format(
+	"[staycation-toolkit] loaded — place %s (%s) · 홈 방어 %s",
+	tostring(game.PlaceId),
+	currentPlaceLabel(),
+	homeGuard.installed and "설치" or "미설치"
+))
 
