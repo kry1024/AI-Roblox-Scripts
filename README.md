@@ -9,7 +9,7 @@
 ## 불러오기
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/Roblox-Scripts/main/staycation-toolkit.luau"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scripts/main/staycation-toolkit.luau"))()
 ```
 
 ## 기능
