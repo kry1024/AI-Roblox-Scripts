@@ -2007,7 +2007,7 @@ end
 --     · 속도 = RenderStepped 에서 MoveDirection 수평 방향으로 PivotTo 누적
 --       (실측 보정: 실제 ≈ 0.94*cmd − 19.5, 0.4초 창 단위 trim 으로 보정)
 --     · 점프력 = SkinModule.JumpPower (기본 13, 높이 ∝ 값²)
---     · 비행 = Root + 좌우 LegBase Anchored + 카메라 기준 PivotTo
+--     · 비행 = 앵커 고정 후 BulkMoveHandler 등록으로 카메라 기준 이동 (타인 화면에도 복제되는 경로)
 --     · 속도 loop 는 기본 OFF — 이동 탭 '이동 속도 적용' 토글을 켤 때만 돈다.
 --       기본 ON 이면 게임 레그 컨트롤러와 싸워 이동감이 어색해졌다(2026-12-23 수정).
 --   BodyGyro/BodyVelocity 는 만들지 않는다 — 안티치트 1번 검사가 그 둘만 본다.
@@ -2142,6 +2142,8 @@ local flyState = {
 	previousLeftAnchored = false,
 	previousRightAnchored = false,
 	previousRootAnchored = false,
+	legLeftPos = nil,
+	legRightPos = nil,
 }
 
 local function stopFly(silent)
@@ -2159,6 +2161,12 @@ local function stopFly(silent)
 
 	local character = flyState.character
 	local root = flyState.root
+	if root then
+		pcall(function()
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end)
+	end
 	local legLeft = flyState.legLeft
 	local legRight = flyState.legRight
 
@@ -2218,6 +2226,8 @@ local function stopFly(silent)
 	flyState.previousLeftAnchored = false
 	flyState.previousRightAnchored = false
 	flyState.previousRootAnchored = false
+	flyState.legLeftPos = nil
+	flyState.legRightPos = nil
 	-- 비행 중 이동 거리로 속도 trim 이 오염되지 않게 측정 창과 trim 초기화
 	speedState.trim = 0
 	speedState.windowPosition = nil
@@ -2234,6 +2244,13 @@ local function stopFly(silent)
 	end
 	return true, "비행을 종료했습니다."
 end
+
+-- 게임 자체 복제 이동 경로: 프레임마다 등록분을 workspace:BulkMoveTo 로 적용한다(PostSimulation).
+-- Model/Part:BulkMoveTo 는 이 executor 에서 막혀 있어 핸들러 모듈 경유로 쓴다.
+local BulkMoveHandler = nil
+pcall(function()
+	BulkMoveHandler = require(ReplicatedStorage:WaitForChild("Libraries"):WaitForChild("BulkMoveHandler", 10))
+end)
 
 local function startFly()
 	local character, root = getCharacter()
@@ -2268,9 +2285,14 @@ local function startFly()
 			legRight.Anchored = true
 		end)
 	end
+	-- 루트/HRP 도 고정한다. 이동은 PivotTo 가 아니라 BulkMoveHandler 등록으로 적용한다:
+	-- PivotTo 는 서버 판정에는 닿아도 다른 클라이언트 화면에는 복제되지 않았고(2026-12-23
+	-- 두 번째 클라이언트로 확인), 핸들러가 걷기에 쓰는 BulkMove 경로가 복제되는 이동이다.
 	pcall(function()
 		root.Anchored = true
 	end)
+	flyState.legLeftPos = legLeft and legLeft.Position or nil
+	flyState.legRightPos = legRight and legRight.Position or nil
 
 	flyState.active = true
 	flyState.character = character
@@ -2315,7 +2337,22 @@ local function startFly()
 
 		if direction.Magnitude > 0 then
 			local speed = math.clamp(moveState.flySpeed, 10, 400)
-			character:PivotTo(character:GetPivot() + direction.Unit * speed * dt)
+			local delta = direction.Unit * speed * dt
+			if BulkMoveHandler and flyState.legLeftPos and flyState.legRightPos then
+				flyState.legLeftPos = flyState.legLeftPos + delta
+				flyState.legRightPos = flyState.legRightPos + delta
+				BulkMoveHandler:RegisterObjectCFrame(root, root.CFrame + delta)
+				BulkMoveHandler:RegisterObjectCFrame(legLeft, CFrame.new(flyState.legLeftPos) * legLeft.CFrame.Rotation)
+				BulkMoveHandler:RegisterObjectCFrame(legRight, CFrame.new(flyState.legRightPos) * legRight.CFrame.Rotation)
+				if handler then
+					pcall(function()
+						handler:LegBasePos(handler.LeftLegBase, flyState.legLeftPos)
+						handler:LegBasePos(handler.RightLegBase, flyState.legRightPos)
+					end)
+				end
+			else
+				character:PivotTo(character:GetPivot() + delta)
+			end
 		end
 	end)
 
