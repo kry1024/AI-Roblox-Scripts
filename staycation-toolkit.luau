@@ -2007,7 +2007,7 @@ end
 --     · 속도 = RenderStepped 에서 MoveDirection 수평 방향으로 PivotTo 누적
 --       (실측 보정: 실제 ≈ 0.94*cmd − 19.5, 0.4초 창 단위 trim 으로 보정)
 --     · 점프력 = SkinModule.JumpPower (기본 13, 높이 ∝ 값²)
---     · 비행 = 앵커 고정 후 BulkMoveHandler 등록으로 카메라 기준 이동 (타인 화면에도 복제되는 경로)
+--     · 비행 = 전 파츠 언앵커 + BulkMoveHandler 등록·속도 구동으로 카메라 기준 이동 (타인 화면 복제 경로)
 --     · 속도 loop 는 기본 OFF — 이동 탭 '이동 속도 적용' 토글을 켤 때만 돈다.
 --       기본 ON 이면 게임 레그 컨트롤러와 싸워 이동감이 어색해졌다(2026-12-23 수정).
 --   BodyGyro/BodyVelocity 는 만들지 않는다 — 안티치트 1번 검사가 그 둘만 본다.
@@ -2145,6 +2145,7 @@ local flyState = {
 	legLeftPos = nil,
 	legRightPos = nil,
 	allParts = nil,
+	prevAnchored = nil,
 }
 
 local function stopFly(silent)
@@ -2219,6 +2220,15 @@ local function stopFly(silent)
 		end)
 	end
 
+	if flyState.prevAnchored then
+		for part, wasAnchored in pairs(flyState.prevAnchored) do
+			pcall(function()
+				part.Anchored = wasAnchored
+			end)
+		end
+		flyState.prevAnchored = nil
+	end
+
 	flyState.character = nil
 	flyState.root = nil
 	flyState.legLeft = nil
@@ -2277,32 +2287,21 @@ local function startFly()
 	flyState.previousLeftAnchored = legLeft ~= nil and legLeft.Anchored == true
 	flyState.previousRightAnchored = legRight ~= nil and legRight.Anchored == true
 	flyState.previousRootAnchored = root.Anchored == true
-	if legLeft then
-		pcall(function()
-			legLeft.Anchored = true
-		end)
-	end
-	if legRight then
-		pcall(function()
-			legRight.Anchored = true
-		end)
-	end
-	-- 루트/HRP 도 고정한다. 이동은 PivotTo 가 아니라 BulkMoveHandler 등록으로 적용한다:
-	-- PivotTo 는 서버 판정에는 닿아도 다른 클라이언트 화면에는 복제되지 않았고(2026-12-23
-	-- 두 번째 클라이언트로 확인), 핸들러가 걷기에 쓰는 BulkMove 경로가 복제되는 이동이다.
-	pcall(function()
-		root.Anchored = true
-	end)
-	flyState.legLeftPos = legLeft and legLeft.Position or nil
-	flyState.legRightPos = legRight and legRight.Position or nil
-	-- 몸통뿐 아니라 팔다리 세그먼트까지 전 파츠를 함께 등록해야 통째로 날아간다.
-	-- 루트+레그만 등록하면 세그먼트가 이륙 지점에 남고 착지 때 끌려간다(2026-12-23 수정).
+	-- 전 파츠의 앵커 상태를 저장하고 전부 푼다. 앵커된 상태의 BulkMove/PivotTo 는
+	-- 서버 판정에는 닿아도 다른 클라이언트 화면에 복제되지 않는다(관찰자 테스트).
+	-- 언앵커 상태로 전 파츠를 BulkMove 등록 + 루트 속도를 구동하면 걷기와 같은
+	-- 물리 복제 경로로 타인 화면에도 보인다. 세그먼트까지 함께 등록해야 통째로 날아간다.
 	flyState.allParts = {}
+	flyState.prevAnchored = {}
 	for _, descendant in ipairs(character:GetDescendants()) do
 		if descendant:IsA("BasePart") then
 			table.insert(flyState.allParts, descendant)
+			flyState.prevAnchored[descendant] = descendant.Anchored
+			descendant.Anchored = false
 		end
 	end
+	flyState.legLeftPos = legLeft and legLeft.Position or nil
+	flyState.legRightPos = legRight and legRight.Position or nil
 
 	flyState.active = true
 	flyState.character = character
@@ -2363,21 +2362,28 @@ local function startFly()
 			end)
 		end
 
-		if direction.Magnitude > 0 then
+		if BulkMoveHandler and flyState.allParts then
+			local moving = direction.Magnitude > 0
 			local speed = math.clamp(moveState.flySpeed, 10, 400)
-			local delta = direction.Unit * speed * dt
-			if BulkMoveHandler and flyState.allParts then
+			local delta = Vector3.new(0, 0, 0)
+			if moving then
+				delta = direction.Unit * speed * dt
 				if flyState.legLeftPos and legLeft then
 					flyState.legLeftPos = flyState.legLeftPos + delta
 				end
 				if flyState.legRightPos and legRight then
 					flyState.legRightPos = flyState.legRightPos + delta
 				end
-				for _, part in ipairs(flyState.allParts) do
-					if part.Parent then
-						BulkMoveHandler:RegisterObjectCFrame(part, part.CFrame + delta)
-					end
+			end
+			for _, part in ipairs(flyState.allParts) do
+				if part.Parent then
+					BulkMoveHandler:RegisterObjectCFrame(part, part.CFrame + delta)
 				end
+			end
+			if moving then
+				pcall(function()
+					root.AssemblyLinearVelocity = direction.Unit * speed
+				end)
 				if handler and flyState.legLeftPos and flyState.legRightPos then
 					pcall(function()
 						handler:LegBasePos(handler.LeftLegBase, flyState.legLeftPos)
@@ -2385,8 +2391,13 @@ local function startFly()
 					end)
 				end
 			else
-				character:PivotTo(character:GetPivot() + delta)
+				pcall(function()
+					root.AssemblyLinearVelocity = Vector3.zero
+				end)
 			end
+		elseif direction.Magnitude > 0 then
+			local speed = math.clamp(moveState.flySpeed, 10, 400)
+			character:PivotTo(character:GetPivot() + direction.Unit * speed * dt)
 		end
 	end)
 

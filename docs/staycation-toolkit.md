@@ -4,7 +4,7 @@
 
 비밀 정착소(Secret Staycation)용 단일 파일 Luau 툴킷. Rayfield Gen2 GUI, Real executor 에서 라이브 검증.
 
-- `staycation-toolkit.luau` — 4,614줄 / 154,582 B
+- `staycation-toolkit.luau` — 4,625줄 / 154,951 B
 - 대상 place: Home `15240723287` · Hide and Seek `17866306278` · Juice Party `133333001204850`
 - 모든 이동은 `Character:PivotTo` 와 게임 정식 리모트 호출로만 한다. `BodyGyro` / `BodyVelocity` 는 만들지 않는다 — 게임 안티치트의 1번 검사가 `HumanoidRootPart` / `Torso` 의 해당 인스턴스 존재 여부를 본다.
 
@@ -54,7 +54,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 
 - 게임은 `Humanoid.WalkSpeed` 를 쓰지 않는다. `CharacterMovementHandler` 가 매 Heartbeat `PlatformStand=true` + 레그 앵커를 강제하므로, 이동 탭의 **'이동 속도 적용' 토글을 켰을 때만** `RenderStepped` 에서 `MoveDirection` 수평 방향으로 `Character:PivotTo` 를 누적하고 0.4초 창 실측 보정으로 목표 속도에 수렴시킨다. **기본값은 OFF** — 종전에는 로드 즉시 기본 속도 16으로 loop 가 돌며 게임 레그 컨트롤러와 싸워 이동감이 어색해졌고(2026-12-23 수정), 꺼 둔 상태에서는 게임 자연 이동(약 10 studs/s) 그대로다. 비행 종료 시에는 측정 창과 trim 을 초기화해 속도 보정이 비행 거리로 오염되지 않고, 루트 `Anchored` 중에는 PivotTo 하지 않는다.
 - 점프력은 `SkinModule.JumpPower` 를 직접 수정하고, 슬라이더를 건드린 뒤(`jumpDirty`)에만 `CharacterAdded` 마다 재적용한다. 기본값 복원 버튼은 dirty 를 끄고 cleanup(언로드/재실행)은 13(게임 기본값)으로 되돌린다.
-- 비행은 Root + 좌우 LegBase 를 `Anchored=true` 로 두고 카메라 기준 WASD + Space/LeftCtrl 로 게임의 `BulkMoveHandler` 등록 경로로 이동한다 — 종전 `PivotTo` 비행은 서버 거리검사에는 닿아도 다른 플레이어 화면에는 복제되지 않았다(2026-12-23 수정). 캐릭터 전 파츠를 함께 등록해 팔다리 세그먼트가 이륙 지점에 남지 않으며, 몸통은 카메라가 보는 방향을 향한다(RotateBody 미러). 종료 시 아래로 레이캐스트해 지면 위에 내려놓고 앵커를 복원한다. `Anchored` 는 시작 전 값을 저장해 종료 시 그 값으로 복원한다(무조건 해제하지 않음). GUI 언로드(`Window:Unload`) 시에도 cleanup 이 실행돼 속도 loop · 비행 · 연속 발사 반복이 정리된다.
+- 비행은 전 파츠 앵커를 모두 풀고 카메라 기준 WASD + Space/LeftCtrl 로 게임의 `BulkMoveHandler` 등록 + 루트 속도 구동으로 이동한다 — 앵커된 `BulkMove`/`PivotTo` 비행은 서버 거리검사에는 닿아도 다른 플레이어 화면에는 복제되지 않았다(2026-12-23 수정). 캐릭터 전 파츠를 함께 등록해 팔다리 세그먼트가 이륙 지점에 남지 않으며, 몸통은 카메라가 보는 방향을 향한다(RotateBody 미러). 종료 시 아래로 레이캐스트해 지면 위에 내려놓고 앵커를 복원한다. `Anchored` 는 시작 전 값을 저장해 종료 시 그 값으로 복원한다(무조건 해제하지 않음). GUI 언로드(`Window:Unload`) 시에도 cleanup 이 실행돼 속도 loop · 비행 · 연속 발사 반복이 정리된다.
 
 ### 모드 자동화
 
