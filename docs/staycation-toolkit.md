@@ -4,7 +4,7 @@
 
 비밀 정착소(Secret Staycation)용 단일 파일 Luau 툴킷. Rayfield Gen2 GUI, Real executor 에서 라이브 검증.
 
-- `staycation-toolkit.luau` — 4,519줄 / 150,737 B
+- `staycation-toolkit.luau` — 4,543줄 / 151,476 B
 - 대상 place: Home `15240723287` · Hide and Seek `17866306278` · Juice Party `133333001204850`
 - 모든 이동은 `Character:PivotTo` 와 게임 정식 리모트 호출로만 한다. `BodyGyro` / `BodyVelocity` 는 만들지 않는다 — 게임 안티치트의 1번 검사가 `HumanoidRootPart` / `Torso` 의 해당 인스턴스 존재 여부를 본다.
 
@@ -74,5 +74,5 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 ## 요구사항
 
 - Real executor (`request`, `hookmetamethod`, `queue_on_teleport`, `readfile`, `getgenv` 사용)
-- Rayfield Gen2 — `https://sirius.menu/gen2` 에서 로드
+- Rayfield Gen2 — `https://sirius.menu/gen2` 에서 로드 (3회 재시도; 모두 실패하면 GUI만 no-op 스텁으로 우회하고 자동화·재입장 복원·홈 방어는 계속 동작 — 2026-12-23)
 - 재입장 복원을 쓰려면 `staycation-toolkit.luau` 를 Real Workspace(`Real/Workspace/staycation-toolkit.luau`)에 복사해 둔다
