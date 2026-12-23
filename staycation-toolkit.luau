@@ -2008,11 +2008,14 @@ end
 --       (실측 보정: 실제 ≈ 0.94*cmd − 19.5, 0.4초 창 단위 trim 으로 보정)
 --     · 점프력 = SkinModule.JumpPower (기본 13, 높이 ∝ 값²)
 --     · 비행 = Root + 좌우 LegBase Anchored + 카메라 기준 PivotTo
+--     · 속도 loop 는 기본 OFF — 이동 탭 '이동 속도 적용' 토글을 켤 때만 돈다.
+--       기본 ON 이면 게임 레그 컨트롤러와 싸워 이동감이 어색해졌다(2026-12-23 수정).
 --   BodyGyro/BodyVelocity 는 만들지 않는다 — 안티치트 1번 검사가 그 둘만 본다.
 -- ─────────────────────────────────────────────────────────────────────────────
 local UserInputService = game:GetService("UserInputService")
 
 local moveState = {
+	speedEnabled = false,
 	walkSpeed = 16,
 	jumpPower = 13,
 	flySpeed = 80,
@@ -2136,6 +2139,9 @@ local flyState = {
 	legLeft = nil,
 	legRight = nil,
 	previousCanMove = nil,
+	previousLeftAnchored = false,
+	previousRightAnchored = false,
+	previousRootAnchored = false,
 }
 
 local function stopFly(silent)
@@ -2158,17 +2164,17 @@ local function stopFly(silent)
 
 	if legLeft then
 		pcall(function()
-			legLeft.Anchored = false
+			legLeft.Anchored = flyState.previousLeftAnchored == true
 		end)
 	end
 	if legRight then
 		pcall(function()
-			legRight.Anchored = false
+			legRight.Anchored = flyState.previousRightAnchored == true
 		end)
 	end
 	if root then
 		pcall(function()
-			root.Anchored = false
+			root.Anchored = flyState.previousRootAnchored == true
 		end)
 	end
 
@@ -2209,6 +2215,13 @@ local function stopFly(silent)
 	flyState.legLeft = nil
 	flyState.legRight = nil
 	flyState.previousCanMove = nil
+	flyState.previousLeftAnchored = false
+	flyState.previousRightAnchored = false
+	flyState.previousRootAnchored = false
+	-- 비행 중 이동 거리로 속도 trim 이 오염되지 않게 측정 창과 trim 초기화
+	speedState.trim = 0
+	speedState.windowPosition = nil
+	speedState.windowDirection = nil
 
 	if moveState.flyToggle then
 		pcall(function()
@@ -2242,6 +2255,9 @@ local function startFly()
 			handler.CanMove = false
 		end)
 	end
+	flyState.previousLeftAnchored = legLeft ~= nil and legLeft.Anchored == true
+	flyState.previousRightAnchored = legRight ~= nil and legRight.Anchored == true
+	flyState.previousRootAnchored = root.Anchored == true
 	if legLeft then
 		pcall(function()
 			legLeft.Anchored = true
@@ -2308,7 +2324,9 @@ end
 
 -- 이동 속도 컨트롤러: 게임이 걷고 있을 때만(controllable) 수평 방향으로 PivotTo 누적.
 local speedConnection = RunService.RenderStepped:Connect(function(dt)
-	if flyState.active then
+	if flyState.active or not moveState.speedEnabled then
+		speedState.windowPosition = nil
+		speedState.windowDirection = nil
 		return
 	end
 
@@ -2320,6 +2338,11 @@ local speedConnection = RunService.RenderStepped:Connect(function(dt)
 		return
 	end
 	if humanoid.Health <= 0 then
+		return
+	end
+	if root.Anchored then
+		speedState.windowPosition = nil
+		speedState.windowDirection = nil
 		return
 	end
 
@@ -2382,7 +2405,7 @@ local movementRespawnConnection = LocalPlayer.CharacterAdded:Connect(function(ch
 			task.wait(0.1)
 		until os.clock() >= deadline or getMovementHandler(character) ~= nil
 
-		if moveState.jumpDirty then
+		if moveState.jumpDirty and automationState.alive then
 			applyJumpPower()
 		end
 	end)
@@ -2390,6 +2413,13 @@ end)
 
 env.__StaycationToolkitCleanup = function()
 	automationState.alive = false
+	-- 이동 상태 원복: 연속 발사 중지 · 속도 loop 끄기 · 점프력 기본값(13) 복원
+	flingState.repeatFling = false
+	flingState.token = flingState.token + 1
+	moveState.speedEnabled = false
+	moveState.jumpDirty = false
+	moveState.jumpPower = 13
+	applyJumpPower()
 	local guard = getgenv().__StaycationHomeGuard
 	if guard then
 		guard.active = false
@@ -3756,6 +3786,28 @@ local Window = Rayfield:CreateWindow({
 })
 env.__StaycationToolkit = Window
 
+-- GUI 언로드(Window:Unload) 시에도 cleanup 을 실행한다 — 재실행 때만 돌던 정리로는
+-- 수동 언로드 후 속도 loop · 비행 · 연속 발사 반복이 그대로 남았다(2026-12-23).
+pcall(function()
+	local unloaded = Window.unloaded
+	if typeof(unloaded) == "RBXScriptSignal" then
+		unloaded:Connect(function()
+			if env.__StaycationToolkitCleanup then
+				pcall(env.__StaycationToolkitCleanup)
+			end
+		end)
+	elseif typeof(unloaded) == "boolean" then
+		task.spawn(function()
+			while Window and automationState.alive and not Window.unloaded do
+				task.wait(0.5)
+			end
+			if env.__StaycationToolkitCleanup then
+				pcall(env.__StaycationToolkitCleanup)
+			end
+		end)
+	end
+end)
+
 -- ── 탭 1: 스킨 수집 ──────────────────────────────────────────────────────────
 local CollectTab = Window:CreateTab({ name = "스킨 수집" })
 
@@ -4078,6 +4130,7 @@ FlingConsole = FlingTab:CreateConsole({
 local MoveTab = Window:CreateTab({ name = "이동" })
 local MoveConsole
 local WalkSpeedSlider
+local WalkSpeedToggle
 local JumpPowerSlider
 
 moveLog = function(text)
@@ -4094,9 +4147,21 @@ MoveTab:CreateText({
 
 MoveTab:CreateDivider({ text = "속도 · 점프력" })
 
+WalkSpeedToggle = MoveTab:CreateToggle({
+	name = "이동 속도 적용 켜기",
+	description = "끄면 게임 자연 이동 그대로 둡니다(약 10 studs/s). 켜면 아래 목표 속도로 PivotTo 누적 이동을 적용합니다.",
+	value = moveState.speedEnabled,
+	callback = function(value)
+		moveState.speedEnabled = value == true
+		speedState.trim = 0
+		speedState.windowPosition = nil
+		speedState.windowDirection = nil
+	end,
+})
+
 WalkSpeedSlider = MoveTab:CreateSlider({
 	name = "이동 속도",
-	description = "걸을 때 목표 속도(studs/s). 게임 자연 이동은 약 10 studs/s.",
+	description = "걸을 때 목표 속도(studs/s). 게임 자연 이동은 약 10 studs/s. 위 토글을 켜야 적용됩니다.",
 	range = { 8, 250 },
 	increment = 1,
 	value = moveState.walkSpeed,
@@ -4125,15 +4190,20 @@ MoveTab:CreateButton({
 	name = "속도 · 점프력 기본값으로",
 	description = "이동 속도 16 studs/s · 점프력 13 으로 되돌립니다.",
 	callback = function()
+		moveState.speedEnabled = false
 		moveState.walkSpeed = 16
 		moveState.jumpPower = 13
 		speedState.trim = 0
+		pcall(function()
+			WalkSpeedToggle:Set(false, true)
+		end)
 		pcall(function()
 			WalkSpeedSlider:Set(16, true)
 		end)
 		pcall(function()
 			JumpPowerSlider:Set(13, true)
 		end)
+		moveState.jumpDirty = false
 		applyJumpPower()
 		moveLog("이동 속도 16 · 점프력 13 으로 되돌렸습니다.")
 	end,
