@@ -907,14 +907,25 @@ local function unload()
 end
 
 local function buildGui()
-	local okLoad, rayfieldOrError = pcall(function()
-		return loadstring(game:HttpGet(RAYFIELD_URL))()
-	end)
-	if not okLoad or type(rayfieldOrError) ~= "table" then
-		log("Rayfield Gen2 로드 실패 — GUI 없이 백그라운드로 계속: " .. tostring(rayfieldOrError))
+	local Rayfield
+	local lastError
+	for attempt = 1, 3 do
+		local okLoad, result = pcall(function()
+			return loadstring(game:HttpGet(RAYFIELD_URL))()
+		end)
+		if okLoad and type(result) == "table" then
+			Rayfield = result
+			break
+		end
+		lastError = result
+		if attempt < 3 and state.alive then
+			task.wait(attempt * 1.5)
+		end
+	end
+	if not Rayfield then
+		log("Rayfield Gen2 로드 실패(3회 재시도) — GUI 없이 백그라운드로 계속: " .. tostring(lastError))
 		return false
 	end
-	local Rayfield = rayfieldOrError
 
 	local okBuild, buildError = pcall(function()
 		local window = Rayfield:CreateWindow({
