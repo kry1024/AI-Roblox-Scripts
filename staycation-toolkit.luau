@@ -3771,10 +3771,34 @@ end
 -- ─────────────────────────────────────────────────────────────────────────────
 -- GUI (Rayfield Gen2)
 -- ─────────────────────────────────────────────────────────────────────────────
-local okLoad, Rayfield = pcall(function()
-	return loadstring(game:HttpGet("https://sirius.menu/gen2"))()
-end)
-assert(okLoad and Rayfield, "Rayfield Gen2 로드 실패: " .. tostring(Rayfield))
+local Rayfield
+for attempt = 1, 3 do
+	local okLoad, result = pcall(function()
+		return loadstring(game:HttpGet("https://sirius.menu/gen2"))()
+	end)
+	if okLoad and type(result) == "table" then
+		Rayfield = result
+		break
+	end
+	print("[staycation-toolkit] Rayfield Gen2 로드 실패 — 재시도 " .. tostring(attempt) .. "/3: " .. tostring(result))
+	if attempt < 3 then
+		task.wait(attempt * 2)
+	end
+end
+if not Rayfield then
+	-- Rayfield 를 받을 수 없어도 자동화는 계속한다: GUI 호출을 전부 no-op 하는 스텁으로 대체.
+	-- 종전에는 assert 로 스크립트 전체가 죽어 자동 워커·재입장 큐·홈 방어까지 끊겼다(2026-12-23).
+	warn("[staycation-toolkit] Rayfield Gen2 로드 실패 — GUI 스텁으로 자동화만 계속합니다")
+	local guiStub
+	guiStub = setmetatable({}, {
+		__index = function()
+			return function()
+				return guiStub
+			end
+		end,
+	})
+	Rayfield = guiStub
+end
 
 local collectionFolder = getCollectionFolder()
 local ownedCount = collectionFolder and collectionFolder:GetAttribute("Length") or 0
