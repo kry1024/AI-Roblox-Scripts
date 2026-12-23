@@ -2144,6 +2144,7 @@ local flyState = {
 	previousRootAnchored = false,
 	legLeftPos = nil,
 	legRightPos = nil,
+	allParts = nil,
 }
 
 local function stopFly(silent)
@@ -2228,6 +2229,7 @@ local function stopFly(silent)
 	flyState.previousRootAnchored = false
 	flyState.legLeftPos = nil
 	flyState.legRightPos = nil
+	flyState.allParts = nil
 	-- 비행 중 이동 거리로 속도 trim 이 오염되지 않게 측정 창과 trim 초기화
 	speedState.trim = 0
 	speedState.windowPosition = nil
@@ -2293,6 +2295,14 @@ local function startFly()
 	end)
 	flyState.legLeftPos = legLeft and legLeft.Position or nil
 	flyState.legRightPos = legRight and legRight.Position or nil
+	-- 몸통뿐 아니라 팔다리 세그먼트까지 전 파츠를 함께 등록해야 통째로 날아간다.
+	-- 루트+레그만 등록하면 세그먼트가 이륙 지점에 남고 착지 때 끌려간다(2026-12-23 수정).
+	flyState.allParts = {}
+	for _, descendant in ipairs(character:GetDescendants()) do
+		if descendant:IsA("BasePart") then
+			table.insert(flyState.allParts, descendant)
+		end
+	end
 
 	flyState.active = true
 	flyState.character = character
@@ -2335,16 +2345,40 @@ local function startFly()
 			direction = direction - Vector3.new(0, 1, 0)
 		end
 
+		-- 카메라가 보는 방향으로 몸통 회전 (핸들러 RotateBody 미러, 비행 중에도 적용)
+		if handler and cameraCFrame then
+			pcall(function()
+				local lookFlat = Vector3.new(cameraCFrame.LookVector.X, 0, cameraCFrame.LookVector.Z)
+				if lookFlat.Magnitude > 0.01 and handler.Torso then
+					local offset = handler.SkinModule.DefaultOrientationOffset
+					local facing = (CFrame.lookAt(handler.Torso.Position, handler.Torso.Position + lookFlat))
+						* CFrame.Angles(math.rad(offset.X), math.rad(offset.Y), math.rad(offset.Z))
+					if handler.Torso.RightLegAlignOrientation then
+						handler.Torso.RightLegAlignOrientation.CFrame = facing
+					end
+					if handler.Torso.LeftLegAlignOrientation then
+						handler.Torso.LeftLegAlignOrientation.CFrame = facing
+					end
+				end
+			end)
+		end
+
 		if direction.Magnitude > 0 then
 			local speed = math.clamp(moveState.flySpeed, 10, 400)
 			local delta = direction.Unit * speed * dt
-			if BulkMoveHandler and flyState.legLeftPos and flyState.legRightPos then
-				flyState.legLeftPos = flyState.legLeftPos + delta
-				flyState.legRightPos = flyState.legRightPos + delta
-				BulkMoveHandler:RegisterObjectCFrame(root, root.CFrame + delta)
-				BulkMoveHandler:RegisterObjectCFrame(legLeft, CFrame.new(flyState.legLeftPos) * legLeft.CFrame.Rotation)
-				BulkMoveHandler:RegisterObjectCFrame(legRight, CFrame.new(flyState.legRightPos) * legRight.CFrame.Rotation)
-				if handler then
+			if BulkMoveHandler and flyState.allParts then
+				if flyState.legLeftPos and legLeft then
+					flyState.legLeftPos = flyState.legLeftPos + delta
+				end
+				if flyState.legRightPos and legRight then
+					flyState.legRightPos = flyState.legRightPos + delta
+				end
+				for _, part in ipairs(flyState.allParts) do
+					if part.Parent then
+						BulkMoveHandler:RegisterObjectCFrame(part, part.CFrame + delta)
+					end
+				end
+				if handler and flyState.legLeftPos and flyState.legRightPos then
 					pcall(function()
 						handler:LegBasePos(handler.LeftLegBase, flyState.legLeftPos)
 						handler:LegBasePos(handler.RightLegBase, flyState.legRightPos)
