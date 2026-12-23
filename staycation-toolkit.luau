@@ -2009,6 +2009,7 @@ end
 --       (실측 보정: 실제 ≈ 0.94*cmd − 19.5, 0.4초 창 단위 trim 으로 보정)
 --     · 점프력 = SkinModule.JumpPower (기본 13, 높이 ∝ 값²)
 --     · 비행 = 레그 타깃 BulkMove 등록 + 몸통 속도 구동 + 카메라 응시 (걷기와 같은 복제 경로)
+--     · 노클립 = 매 스텝 캐릭터 전 파츠 CanCollide=false 강제 (꺼지면 시작 전 맵대로 복원)
 --     · 속도 loop 는 기본 OFF — 이동 탭 '이동 속도 적용' 토글을 켤 때만 돈다.
 --       기본 ON 이면 게임 레그 컨트롤러와 싸워 이동감이 어색해졌다(2026-12-23 수정).
 --   BodyGyro/BodyVelocity 는 만들지 않는다 — 안티치트 1번 검사가 그 둘만 본다.
@@ -2022,6 +2023,15 @@ local moveState = {
 	flySpeed = 80,
 	jumpDirty = false,
 	flyToggle = nil,
+	noclipEnabled = false,
+	noclipToggle = nil,
+}
+
+local noclipState = {
+	active = false,
+	connection = nil,
+	character = nil,
+	savedCanCollide = nil,
 }
 
 local moveLog = function(text)
@@ -2218,6 +2228,7 @@ local function stopFly(silent)
 	flyState.previousControllableTrigger = nil
 	flyState.legLeftPos = nil
 	flyState.legRightPos = nil
+	noclipState.savedCanCollide = nil
 	-- 비행 중 이동 거리로 속도 trim 이 오염되지 않게 측정 창과 trim 초기화
 	speedState.trim = 0
 	speedState.windowPosition = nil
@@ -2233,6 +2244,130 @@ local function stopFly(silent)
 		moveLog("비행 종료 — 지면으로 착지하고 이동 상태를 복원했습니다.")
 	end
 	return true, "비행을 종료했습니다."
+end
+
+-- 노클립: 캐릭터 전 파츠 CanCollide=false. 게임/서버가 매 프레임 되돌릴 수 있어 매 스텝 강제한다.
+-- 저장(map)은 시뮬레이션 시작 전에 1회만 채우고, 끄면 맵대로 복원한다(맵에 없는 부분은 건드리지 않음).
+local restoreNoclip
+local function applyNoclip(character)
+	if not character then
+		return false, "캐릭터가 없습니다. 스폰된 뒤 다시 시도하세요."
+	end
+	if noclipState.active and noclipState.character == character then
+		return true, "이미 노클립 중입니다."
+	end
+	if noclipState.active then
+		pcall(function()
+			restoreNoclip(true)
+		end)
+	end
+	noclipState.savedCanCollide = {}
+	for _, descendant in ipairs(character:GetDescendants()) do
+		if descendant:IsA("BasePart") and noclipState.savedCanCollide[descendant] == nil then
+			noclipState.savedCanCollide[descendant] = descendant.CanCollide
+		end
+	end
+	noclipState.character = character
+	noclipState.active = true
+	moveState.noclipEnabled = true
+	pcall(function()
+		for part in pairs(noclipState.savedCanCollide) do
+			if part.Parent then
+				part.CanCollide = false
+			end
+		end
+	end)
+	if noclipState.connection then
+		pcall(function()
+			noclipState.connection:Disconnect()
+		end)
+		noclipState.connection = nil
+	end
+	noclipState.connection = RunService.Stepped:Connect(function()
+		if not noclipState.active then
+			return
+		end
+		local current = noclipState.character
+		if not (current and current.Parent) then
+			pcall(function()
+				restoreNoclip(true)
+			end)
+			return
+		end
+		if moveState.noclipEnabled ~= true then
+			return
+		end
+		for _, descendant in ipairs(current:GetDescendants()) do
+			if descendant:IsA("BasePart") then
+				if noclipState.savedCanCollide[descendant] == nil then
+					noclipState.savedCanCollide[descendant] = descendant.CanCollide
+				end
+				if descendant.CanCollide then
+					descendant.CanCollide = false
+				end
+			end
+		end
+	end)
+	return true, "노클립을 켰습니다."
+end
+
+restoreNoclip = function(silent)
+	local wasActive = noclipState.active
+	if noclipState.connection then
+		pcall(function()
+			noclipState.connection:Disconnect()
+		end)
+		noclipState.connection = nil
+	end
+	if noclipState.savedCanCollide then
+		for part, wasCollide in pairs(noclipState.savedCanCollide) do
+			pcall(function()
+				if part.Parent then
+					part.CanCollide = wasCollide
+				end
+			end)
+		end
+		noclipState.savedCanCollide = nil
+	end
+	noclipState.character = nil
+	noclipState.active = false
+	moveState.noclipEnabled = false
+	if moveState.noclipToggle then
+		pcall(function()
+			moveState.noclipToggle:Set(false, true)
+		end)
+	end
+	if not silent and wasActive then
+		moveLog("노클립 종료 — 충돌을 복원했습니다.")
+	end
+	return wasActive, "노클립을 종료했습니다."
+end
+
+local function setNoclip(enabled)
+	if enabled then
+		local character = LocalPlayer and LocalPlayer.Character
+		if not character then
+			moveLog("노클립 실패 — 캐릭터가 없습니다. 스폰된 뒤 다시 시도하세요.")
+			if moveState.noclipToggle then
+				pcall(function()
+					moveState.noclipToggle:Set(false, true)
+				end)
+			end
+			return false, "캐릭터가 없습니다."
+		end
+		local ok, message = applyNoclip(character)
+		if ok then
+			moveLog("노클립 켜짐 — 캐릭터가 벽을 통과합니다.")
+		else
+			moveLog("노클립 실패 — " .. tostring(message))
+		end
+		return ok, message
+	end
+	local ok, message = restoreNoclip()
+	if ok then
+		moveLog("노클립 꺼짐 — 충돌을 복원했습니다.")
+	end
+	return ok, message
 end
 
 -- 게임 자체 복제 이동 경로: 프레임마다 등록분을 workspace:BulkMoveTo 로 적용한다(PostSimulation).
@@ -2444,10 +2579,28 @@ local speedConnection = RunService.RenderStepped:Connect(function(dt)
 	end
 end)
 
--- 캐릭터가 새로 스폰되면: 비행 정리 · 점프력 재적용 · 속도 컨트롤러는 자동 재바인딩.
+-- 캐릭터가 새로 스폰되면: 비행 · 노클립 정리 · 점프력 재적용 · 속도 컨트롤러는 자동 재바인딩.
 local movementRespawnConnection = LocalPlayer.CharacterAdded:Connect(function(character)
 	if flyState.active then
 		stopFly(true)
+	end
+	local wantNoclip = moveState.noclipEnabled == true
+	if noclipState.active then
+		pcall(function()
+			restoreNoclip(wantNoclip)
+		end)
+	end
+	if wantNoclip then
+		task.spawn(function()
+			local deadline = os.clock() + 6
+			repeat
+				task.wait(0.1)
+			until os.clock() >= deadline or character.Parent ~= nil
+			if moveState.noclipEnabled == true and LocalPlayer.Character == character then
+				local okNoclip = applyNoclip(character)
+				moveLog(okNoclip and "새 캐릭터에 노클립을 다시 적용했습니다." or "새 캐릭터 노클립 재적용 실패.")
+			end
+		end)
 	end
 
 	task.spawn(function()
@@ -2479,6 +2632,12 @@ env.__StaycationToolkitCleanup = function()
 	if flyState.active then
 		stopFly(true)
 	end
+	if noclipState.active then
+		pcall(function()
+			restoreNoclip(true)
+		end)
+	end
+	moveState.noclipEnabled = false
 	if spectateState.active then
 		stopSpectate(true)
 	end
@@ -4319,6 +4478,17 @@ moveState.flyToggle = MoveTab:CreateToggle({
 	end,
 })
 
+MoveTab:CreateDivider({ text = "노클립 (Noclip)" })
+
+moveState.noclipToggle = MoveTab:CreateToggle({
+	name = "노클립 켜기",
+	description = "캐릭터 전 파츠 CanCollide=false 로 벽을 통과합니다. 끄면 시작 전 충돌 상태로 복원합니다. 비행과 함께 켜도 됩니다.",
+	value = false,
+	callback = function(value)
+		setNoclip(value == true)
+	end,
+})
+
 MoveTab:CreateDivider({ text = "로그" })
 
 MoveConsole = MoveTab:CreateConsole({
@@ -4542,6 +4712,10 @@ env.__StaycationToolkitTest = {
 	speedState = speedState,
 	startFly = startFly,
 	stopFly = stopFly,
+	noclipState = noclipState,
+	setNoclip = setNoclip,
+	applyNoclip = applyNoclip,
+	restoreNoclip = restoreNoclip,
 	applyJumpPower = applyJumpPower,
 	getMovementHandler = getMovementHandler,
 	formatPlayer = formatPlayer,
