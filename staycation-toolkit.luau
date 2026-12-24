@@ -173,6 +173,181 @@ if type(clear_teleport_queue) == "function" then
 	pcall(clear_teleport_queue)
 end
 
+-- 언어 사전: 한국어(기준) -> 영어/중국어/일본어. 키는 GUI 표시용 한국어 원문.
+local LANGUAGES = { ko = "한국어", en = "English", zh = "中文", ja = "日本語" }
+local LANG_ORDER = { "ko", "en", "zh", "ja" }
+
+local function resolveLanguage()
+	local saved = nil
+	pcall(function()
+		saved = getgenv().__StaycationToolkitLang
+	end)
+	if type(saved) == "string" and LANGUAGES[saved] then
+		return saved
+	end
+	local detected = ""
+	pcall(function()
+		detected = tostring(game:GetService("LocalizationService").LocaleId or "")
+	end)
+	if detected:sub(1, 2) == "ko" then
+		return "ko"
+	elseif detected:sub(1, 2) == "ja" then
+		return "ja"
+	elseif detected:sub(1, 2) == "zh" then
+		return "zh"
+	end
+	return "en"
+end
+
+local CURRENT_LANG = resolveLanguage()
+
+local STRINGS = {
+	-- 창/탭 이름
+	["비밀 정착소 통합 도구"] = { en = "Secret Staycation Toolkit", zh = "秘密度假村工具箱", ja = "シークレットステイケーション ツールキット" },
+	["스킨 수집"] = { en = "Skin Collection", zh = "皮肤收集", ja = "スキン収集" },
+	["플레이어"] = { en = "Players", zh = "玩家", ja = "プレイヤー" },
+	["이동"] = { en = "Movement", zh = "移动", ja = "移動" },
+	["텔레포트"] = { en = "Teleport", zh = "传送", ja = "テレポート" },
+	["모드 자동화"] = { en = "Mode Automation", zh = "模式自动化", ja = "モード自動化" },
+	["현재 위치"] = { en = "Current Location", zh = "当前位置", ja = "現在地" },
+	["진행률"] = { en = "Progress", zh = "进度", ja = "進捗" },
+	["옵션"] = { en = "Options", zh = "选项", ja = "オプション" },
+	["실행"] = { en = "Run", zh = "执行", ja = "実行" },
+	["로그"] = { en = "Log", zh = "日志", ja = "ログ" },
+	-- 공통
+	["수집 후 원래 위치로 복귀"] = { en = "Return to original position after collecting", zh = "收集后返回原位置", ja = "収集後に元の位置へ戻る" },
+	["넓은 맵 스트리밍 훑기"] = { en = "Sweep wide-map streaming", zh = "扫描宽地图流式加载", ja = "広いマップのストリーミングを走査" },
+	["항목당 추가 대기"] = { en = "Extra delay per item", zh = "每项额外延迟", ja = "項目ごとの追加待機" },
+	["미보유 스킨 전부 수집 (현재 맵)"] = { en = "Collect all unowned skins (current place)", zh = "收集当前地图全部未拥有皮肤", ja = "現在のマップの未所持スキンを全て収集" },
+	["이 place 의 workspace.UncollectedSkins 중 아직 보유하지 않은 스킨을 전부 수집합니다."] = { en = "Collects every skin in workspace.UncollectedSkins of this place that you do not own yet.", zh = "收集当前场所 workspace.UncollectedSkins 中你尚未拥有的全部皮肤。", ja = "このプレイスの workspace.UncollectedSkins のうち、まだ所持していないスキンを全て収集します。" },
+	["대상 목록 갱신"] = { en = "Refresh target list", zh = "刷新目标列表", ja = "対象リストを更新" },
+	["지금 이 place 에서 아직 안 가진 스킨 목록을 로그에 출력합니다."] = { en = "Prints the list of skins you still do not own in this place to the log.", zh = "将当前场所你尚未拥有的皮肤列表打印到日志。", ja = "このプレイスでまだ所持していないスキン一覧をログに出力します。" },
+	["수집 로그"] = { en = "Collection Log", zh = "收集日志", ja = "収集ログ" },
+	["수집 중"] = { en = "Collecting", zh = "收集中", ja = "収集中" },
+	["이미 수집이 진행 중입니다."] = { en = "Collection is already running.", zh = "收集正在进行中。", ja = "すでに収集が進行中です。" },
+	["중단"] = { en = "Stopped", zh = "已停止", ja = "停止" },
+	["대상"] = { en = "Target", zh = "目标", ja = "対象" },
+	["대상 플레이어"] = { en = "Target Player", zh = "目标玩家", ja = "対象プレイヤー" },
+	["디스플레이 이름 (@계정 닉네임) 순으로 표시됩니다."] = { en = "Sorted by display name (@username).", zh = "按显示名（@用户名）排序。", ja = "表示名（@ユーザー名）順に表示されます。" },
+	["플레이어 목록 새로고침"] = { en = "Refresh Player List", zh = "刷新玩家列表", ja = "プレイヤーリストを更新" },
+	["지금 서버에 있는 플레이어 목록을 다시 읽습니다. (입·퇴장 시 자동 갱신)"] = { en = "Re-reads the current server's player list. (Auto-refreshes on join/leave)", zh = "重新读取当前服务器的玩家列表。（加入/离开时自动刷新）", ja = "現在のサーバーのプレイヤーリストを再読込します。（入退室時に自動更新）" },
+	["관전"] = { en = "Spectate", zh = "观战", ja = "観戦" },
+	["선택한 대상 관전"] = { en = "Spectate Selected", zh = "观战所选目标", ja = "選択した対象を観戦" },
+	["내 카메라를 대상 플레이어에게 붙입니다. 내 캐릭터는 그 자리에 그대로 있고 서버 호출은 없습니다."] = { en = "Attaches your camera to the target player. Your character stays put; no server calls.", zh = "将你的相机附着到目标玩家。你的角色留在原地，不调用服务器。", ja = "カメラを選択したプレイヤーに固定します。自分のキャラはそのままで、サーバー呼び出しはありません。" },
+	["대상 없음"] = { en = "No Target", zh = "无目标", ja = "対象なし" },
+	["관전 종료 (내 캐릭터로 복귀)"] = { en = "Stop Spectating (return to my character)", zh = "停止观战（返回我的角色）", ja = "観戦終了（自分のキャラに戻る）" },
+	["카메라를 다시 내 캐릭터에게 붙입니다."] = { en = "Re-attaches the camera to your character.", zh = "将相机重新附着到你的角色。", ja = "カメラを自分のキャラに戻します。" },
+	["세기"] = { en = "Power", zh = "强度", ja = "強さ" },
+	["발사 배율"] = { en = "Launch Multiplier", zh = "发射倍率", ja = "発射倍率" },
+	["위로 띄우는 정도"] = { en = "Upward Launch Amount", zh = "向上弹射程度", ja = "上向きに飛ばす量" },
+	["발사"] = { en = "Launch", zh = "发射", ja = "発射" },
+	["한 번 날리기"] = { en = "Launch Once", zh = "发射一次", ja = "一度だけ飛ばす" },
+	["선택한 플레이어에게 게임의 Push 리모트를 한 번 발사합니다."] = { en = "Fires the game's Push remote at the selected player once.", zh = "对所选玩家发射一次游戏的 Push 远程事件。", ja = "選択したプレイヤーにゲームの Push リモートを一度発射します。" },
+	["연속으로 날리기 (0.18초 간격)"] = { en = "Repeat Launch (every 0.18s)", zh = "连续发射（每0.18秒）", ja = "連続で飛ばす（0.18秒間隔）" },
+	["날린 뒤 제자리로 복귀"] = { en = "Return to spot after launching", zh = "发射后返回原位", ja = "飛ばした後に元の位置へ戻る" },
+	["발사 후 원래 서 있던 자리로 되돌아옵니다. (접근 이동을 했을 때만)"] = { en = "Returns to where you stood after launching. (Only when approach movement was used)", zh = "发射后返回你站立的位置。（仅在进行了接近移动时）", ja = "発射後に立っていた位置に戻ります。（接近移動をしたときのみ）" },
+	["발사 로그"] = { en = "Launch Log", zh = "发射日志", ja = "発射ログ" },
+	["게임 이동 방식"] = { en = "How Movement Works", zh = "移动方式说明", ja = "移動の仕組み" },
+	["이 게임은 Humanoid.WalkSpeed 가 아니라 자체 레그 앵커 컨트롤러(CharacterMovementHandler)로 걷습니다. 이 탭은 그 위에 속도·점프력·비행을 직접 겁니다."] = { en = "This game walks with its own leg-anchor controller (CharacterMovementHandler), not Humanoid.WalkSpeed. This tab layers speed, jump power and flight on top of it.", zh = "本游戏使用自有腿部锚定控制器（CharacterMovementHandler）行走，而非 Humanoid.WalkSpeed。本页在此基础上叠加速度、跳跃力和飞行。", ja = "このゲームは Humanoid.WalkSpeed ではなく独自のレッグアンカーコントローラ（CharacterMovementHandler）で歩きます。このタブはその上に速度・ジャンプ力・飛行を乗せます。" },
+	["속도 · 점프력"] = { en = "Speed · Jump Power", zh = "速度 · 跳跃力", ja = "速度・ジャンプ力" },
+	["이동 속도 적용 켜기"] = { en = "Enable Walk Speed", zh = "启用移动速度", ja = "移動速度を適用" },
+	["끄면 게임 자연 이동 그대로 둡니다(약 10 studs/s). 켜면 아래 목표 속도로 PivotTo 누적 이동을 적용합니다."] = { en = "Off keeps natural game movement (~10 studs/s). On applies PivotTo-accumulated movement at the target speed below.", zh = "关闭时保持游戏自然移动（约10 studs/s）。开启后按下方的目标速度应用 PivotTo 累积移动。", ja = "オフではゲーム自然移動のまま（約10 studs/s）。オンでは下の目標速度で PivotTo 累積移動を適用します。" },
+	["이동 속도"] = { en = "Walk Speed", zh = "移动速度", ja = "移動速度" },
+	["걸을 때 목표 속도(studs/s). 게임 자연 이동은 약 10 studs/s. 위 토글을 켜야 적용됩니다."] = { en = "Target walking speed (studs/s). Natural game movement is ~10 studs/s. Requires the toggle above.", zh = "行走目标速度（studs/s）。游戏自然移动约10 studs/s。需启用上方开关。", ja = "歩行時の目標速度（studs/s）。ゲーム自然移動は約10 studs/s。上のトグルが必要です。" },
+	["점프력"] = { en = "Jump Power", zh = "跳跃力", ja = "ジャンプ力" },
+	["SkinModule.JumpPower (게임 기본 13). 점프 높이 ∝ 값² — 실측 13→5.9, 26→24.6, 39→54.7 스터드."] = { en = "SkinModule.JumpPower (game default 13). Jump height ∝ value² — measured 13→5.9, 26→24.6, 39→54.7 studs.", zh = "SkinModule.JumpPower（游戏默认13）。跳跃高度∝值²——实测13→5.9、26→24.6、39→54.7格。", ja = "SkinModule.JumpPower（ゲーム既定13）。ジャンプ高度∝値²——実測 13→5.9、26→24.6、39→54.7スタッド。" },
+	["속도 · 점프력 기본값으로"] = { en = "Reset Speed · Jump Power", zh = "重置速度·跳跃力", ja = "速度・ジャンプ力を既定に戻す" },
+	["이동 속도 16 studs/s · 점프력 13 으로 되돌립니다."] = { en = "Returns walk speed to 16 studs/s and jump power to 13.", zh = "将移动速度重置为16 studs/s，跳跃力重置为13。", ja = "移動速度を16 studs/s、ジャンプ力を13に戻します。" },
+	["비행 (Fly)"] = { en = "Flight (Fly)", zh = "飞行 (Fly)", ja = "飛行 (Fly)" },
+	["비행 속도"] = { en = "Fly Speed", zh = "飞行速度", ja = "飛行速度" },
+	["비행 중 WASD 이동 속도(studs/s)."] = { en = "WASD movement speed while flying (studs/s).", zh = "飞行时 WASD 移动速度（studs/s）。", ja = "飛行中のWASD移動速度（studs/s）。" },
+	["비행 (Fly) 켜기"] = { en = "Enable Flight (Fly)", zh = "启用飞行 (Fly)", ja = "飛行 (Fly) を有効化" },
+	["WASD = 카메라 기준 이동 · Space = 상승 · LeftCtrl = 하강. 끄면 아래 지면으로 착지합니다."] = { en = "WASD = camera-relative move · Space = ascend · LeftCtrl = descend. Turning off lands on the ground below.", zh = "WASD = 相机相对移动 · Space = 上升 · LeftCtrl = 下降。关闭后降落在下方地面。", ja = "WASD = カメラ基準移動 · Space = 上昇 · LeftCtrl = 下降。オフで下の地面に着陸します。" },
+	["노클립 (Noclip)"] = { en = "Noclip", zh = "穿墙 (Noclip)", ja = "ノークリップ (Noclip)" },
+	["노클립 켜기"] = { en = "Enable Noclip", zh = "启用穿墙", ja = "ノークリップを有効化" },
+	["캐릭터 전 파츠 CanCollide=false 로 벽을 통과합니다. 끄면 시작 전 충돌 상태로 복원합니다. 비행과 함께 켜도 됩니다."] = { en = "Sets every character part CanCollide=false to pass through walls. Turning off restores the pre-toggle collision state. Works together with Fly.", zh = "将角色全部部件设为 CanCollide=false 以穿过墙壁。关闭时恢复开启前的碰撞状态。可与飞行同时使用。", ja = "全パーツを CanCollide=false にして壁を抜けます。オフで啟動前の衝突状態に戻します。飛行と併用できます。" },
+	["이동 로그"] = { en = "Movement Log", zh = "移动日志", ja = "移動ログ" },
+	["현재 place: "] = { en = "Current place: ", zh = "当前场所：", ja = "現在のプレイス: " },
+	["Home 으로 복귀"] = { en = "Return to Home", zh = "返回 Home", ja = "Home へ戻る" },
+	["Play:InvokeServer(\"Store\") — 서버가 PlaceIDs.HideAndSeek_Store 로 이동합니다."] = { en = "Play:InvokeServer(\"Store\") — the server moves you to PlaceIDs.HideAndSeek_Store.", zh = "Play:InvokeServer(\"Store\")——服务器将你移动到 PlaceIDs.HideAndSeek_Store。", ja = "Play:InvokeServer(\"Store\") — サーバーが PlaceIDs.HideAndSeek_Store へ移動させます。" },
+	["Play:InvokeServer(\"Playground\") — 서버가 PlaceIDs.HideAndSeek_Playground 로 이동합니다."] = { en = "Play:InvokeServer(\"Playground\") — the server moves you to PlaceIDs.HideAndSeek_Playground.", zh = "Play:InvokeServer(\"Playground\")——服务器将你移动到 PlaceIDs.HideAndSeek_Playground。", ja = "Play:InvokeServer(\"Playground\") — サーバーが PlaceIDs.HideAndSeek_Playground へ移動させます。" },
+	["Play:InvokeServer(nil) — 서버가 PlaceIDs.JuiceParty 로 이동합니다."] = { en = "Play:InvokeServer(nil) — the server moves you to PlaceIDs.JuiceParty.", zh = "Play:InvokeServer(nil)——服务器将你移动到 PlaceIDs.JuiceParty。", ja = "Play:InvokeServer(nil) — サーバーが PlaceIDs.JuiceParty へ移動させます。" },
+	["환경 출입구"] = { en = "Environment Entrances", zh = "环境入口", ja = "環境入口" },
+	["Toilet Boss · Edamame Mansion"] = { en = "Toilet Boss · Edamame Mansion", zh = "Toilet Boss · Edamame Mansion", ja = "Toilet Boss · Edamame Mansion" },
+	["변기 Zone 안으로 들어갑니다. 약 10초 뒤 에도마메 보스전으로 이동합니다."] = { en = "Enters the Toilet zone. Moves to the Edamame boss battle after ~10s.", zh = "进入马桶区域。约10秒后移动到 Edamame Boss 战。", ja = "トイレゾーンに入ります。約10秒後にエダマメのボス戦へ移動します。" },
+	["Small Farm · 환풍구"] = { en = "Small Farm · Vent", zh = "Small Farm · 通风口", ja = "Small Farm · 通風口" },
+	["Ventilation.GoTeleportZone 안으로 들어갑니다. 약 4초 뒤 Small Farm 으로 이동합니다."] = { en = "Enters Ventilation.GoTeleportZone. Moves to Small Farm after ~4s.", zh = "进入 Ventilation.GoTeleportZone。约4秒后移动到 Small Farm。", ja = "Ventilation.GoTeleportZone に入ります。約4秒後に Small Farm へ移動します。" },
+	["Dark Places · 쿨러박스"] = { en = "Dark Places · Cooler Box", zh = "Dark Places · 冷藏箱", ja = "Dark Places · クーラーボックス" },
+	["쿨러박스 안으로 들어갑니다. 최대 15초 뒤 Dark Places 로 이동합니다."] = { en = "Enters the cooler box. Moves to Dark Places within 15s.", zh = "进入冷藏箱。15秒内移动到 Dark Places。", ja = "クーラーボックスに入ります。最大15秒後に Dark Places へ移動します。" },
+	["자동 수집"] = { en = "Auto Collect", zh = "自动收集", ja = "自動収集" },
+	["이동 후 자동 수집 (queue_on_teleport)"] = { en = "Auto-collect after teleport (queue_on_teleport)", zh = "传送后自动收集 (queue_on_teleport)", ja = "テレポート後に自動収集 (queue_on_teleport)" },
+	["자동 수집 켬"] = { en = "Auto-collect ON", zh = "自动收集开启", ja = "自動収集オン" },
+	["자동 수집 끔"] = { en = "Auto-collect OFF", zh = "自动收集关闭", ja = "自動収集オフ" },
+	["텔레포트 로그"] = { en = "Teleport Log", zh = "传送日志", ja = "テレポートログ" },
+	["언어"] = { en = "Language", zh = "语言", ja = "言語" },
+	["언어 선택"] = { en = "Select Language", zh = "选择语言", ja = "言語を選択" },
+	["언어 변경 시 GUI가 새 언어로 다시 로드됩니다."] = { en = "Changing the language reloads the GUI in the new language.", zh = "更改语言会以新语言重新加载界面。", ja = "言語を変更すると新しい言語でGUIを再読み込みします。" },
+	["보유 "] = { en = "Owned ", zh = "已拥有 ", ja = "所持 " },
+	["종"] = { en = "", zh = "种", ja = "種" },
+	["모드 입장 전 스킨 조건은 자동으로 맞춥니다."] = { en = "Skin requirements are met automatically before entering a mode.", zh = "进入模式前会自动满足皮肤条件。", ja = "モード入場前のスキン条件は自動で揃えます。" },
+}
+
+local function t(text)
+	if type(text) ~= "string" or CURRENT_LANG == "ko" then
+		return text
+	end
+	local entry = STRINGS[text]
+	if entry and entry[CURRENT_LANG] then
+		return entry[CURRENT_LANG]
+	end
+	return text
+end
+
+-- Rayfield 기본 폰트(custom asset id)는 CJK 글리프가 없어 중국어/일본어가 깨진다(2026-12-24 실측).
+-- CJK 언어일 때만 GUI 폰트를 SourceHanSans 계열로 교체한다. 한국어/영어는 기본 폰트 유지.
+local function applyCjkFont()
+	if CURRENT_LANG ~= "zh" and CURRENT_LANG ~= "ja" then
+		return
+	end
+	local family = CURRENT_LANG == "zh" and "rbxasset://fonts/families/SourceHanSansSC.json" or "rbxasset://fonts/families/SourceHanSansJP.json"
+	local function paint()
+		local hui = gethui and gethui()
+		if not hui then
+			return false
+		end
+		local font = Font.new(family)
+		local painted = 0
+		for _, descendant in ipairs(hui:GetDescendants()) do
+			if descendant:IsA("TextLabel") or descendant:IsA("TextButton") or descendant:IsA("TextBox") then
+				descendant.FontFace = font
+				painted = painted + 1
+			end
+		end
+		return painted > 0
+	end
+	if not pcall(paint) then
+		-- ignore
+	end
+	task.spawn(function()
+		for _ = 1, 8 do
+			if pcall(paint) then
+				break
+			end
+			task.wait(0.3)
+		end
+	end)
+end
+
+local function setSavedLanguage(lang)
+	if type(lang) == "string" and LANGUAGES[lang] then
+		pcall(function()
+			getgenv().__StaycationToolkitLang = lang
+		end)
+		return true
+	end
+	return false
+end
+
 -- ─────────────────────────────────────────────────────────────────────────────
 -- place 정보
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -4010,14 +4185,64 @@ if not Rayfield then
 	Rayfield = guiStub
 end
 
+local function wrapRayfieldTab(tab)
+	if type(tab) ~= "table" then
+		return tab
+	end
+	local wrapped = setmetatable({}, { __index = tab })
+	local originals = {}
+	for _, methodName in ipairs({ "CreateTab", "CreateText", "CreateDivider", "CreateToggle", "CreateSlider", "CreateButton", "CreateDropdown", "CreateInput", "CreateConsole", "CreateProgress", "CreateColorPicker", "CreateKeybind", "CreateParagraph" }) do
+		if type(tab[methodName]) == "function" then
+			originals[methodName] = tab[methodName]
+			wrapped[methodName] = function(_, config)
+				if type(config) == "table" then
+					for _, field in ipairs({ "name", "description", "text", "title", "content" }) do
+						if type(config[field]) == "string" then
+							config[field] = t(config[field])
+						end
+					end
+				end
+				return originals[methodName](tab, config)
+			end
+		end
+	end
+	return wrapped
+end
+
+applyCjkFont()
+
 local collectionFolder = getCollectionFolder()
 local ownedCount = collectionFolder and collectionFolder:GetAttribute("Length") or 0
 
-local Window = Rayfield:CreateWindow({
-	name = "비밀 정착소 통합 도구",
-	subtitle = string.format("%s · 보유 %s종", currentPlaceLabel(), tostring(ownedCount)),
+local rawWindow = Rayfield:CreateWindow({
+	name = t("비밀 정착소 통합 도구"),
+	subtitle = string.format("%s · %s%s%s", currentPlaceLabel(), t("보유 "), tostring(ownedCount), t("종")),
 	sidebarLayout = true,
 })
+local Window = setmetatable({}, { __index = rawWindow })
+if type(rawWindow.CreateTab) == "function" then
+	local originalCreateTab = rawWindow.CreateTab
+	Window.CreateTab = function(_, config)
+		if type(config) == "table" and type(config.name) == "string" then
+			config.name = t(config.name)
+		end
+		local created = originalCreateTab(rawWindow, config)
+		return wrapRayfieldTab(created)
+	end
+end
+if type(rawWindow.Notify) == "function" then
+	local originalNotify = rawWindow.Notify
+	Window.Notify = function(_, config)
+		if type(config) == "table" then
+			for _, field in ipairs({ "title", "content" }) do
+				if type(config[field]) == "string" then
+					config[field] = t(config[field])
+				end
+			end
+		end
+		return originalNotify(rawWindow, config)
+	end
+end
 env.__StaycationToolkit = Window
 
 -- GUI 언로드(Window:Unload) 시에도 cleanup 을 실행한다 — 재실행 때만 돌던 정리로는
@@ -4045,7 +4270,7 @@ end)
 -- ── 탭 1: 스킨 수집 ──────────────────────────────────────────────────────────
 local CollectTab = Window:CreateTab({ name = "스킨 수집" })
 
-CollectTab:CreateText({ name = "현재 위치", text = "현재 place: " .. currentPlaceLabel() })
+CollectTab:CreateText({ name = t("현재 위치"), text = t("현재 place: ") .. currentPlaceLabel() })
 
 local Progress = CollectTab:CreateProgress({
 	name = "진행률",
@@ -4498,6 +4723,59 @@ MoveConsole = MoveTab:CreateConsole({
 	maxLines = 200,
 })
 
+MoveTab:CreateDivider({ text = t("언어") })
+
+do
+	local langOptions = {}
+	for _, code in ipairs(LANG_ORDER) do
+		table.insert(langOptions, LANGUAGES[code])
+	end
+	local currentLabel = LANGUAGES[CURRENT_LANG]
+	local langDropdown
+	langDropdown = MoveTab:CreateDropdown({
+		name = t("언어 선택"),
+		description = t("언어 변경 시 GUI가 새 언어로 다시 로드됩니다."),
+		options = langOptions,
+		currentOption = currentLabel,
+		callback = function(selected)
+			local code = nil
+			for candidate, label in pairs(LANGUAGES) do
+				if label == selected then
+					code = candidate
+					break
+				end
+			end
+			if not code or code == CURRENT_LANG then
+				return
+			end
+			setSavedLanguage(code)
+			task.spawn(function()
+				pcall(function()
+					if env.__StaycationToolkitCleanup then
+						pcall(env.__StaycationToolkitCleanup)
+					end
+				end)
+				pcall(function()
+					if env.__StaycationToolkit and env.__StaycationToolkit.Unload then
+						env.__StaycationToolkit:Unload()
+					end
+				end)
+				task.wait(0.5)
+				local source = nil
+				pcall(function()
+					source = readfile("staycation-toolkit.luau")
+				end)
+				if type(source) == "string" and source ~= "" then
+					local fn = loadstring(source)
+					if fn then
+						pcall(fn)
+					end
+				end
+			end)
+		end,
+	})
+end
+
 -- ── 탭 4: 텔레포트 ───────────────────────────────────────────────────────────
 local TeleportTab = Window:CreateTab({ name = "텔레포트" })
 local TeleportConsole
@@ -4680,8 +4958,8 @@ autoConsole = AutoConsole
 refreshPlayerList()
 
 pcall(function()
-	TeleportConsole:Append(string.format("현재 place: %s (%d)", currentPlaceLabel(), game.PlaceId))
-	TeleportConsole:Append("모드 입장 전 스킨 조건은 자동으로 맞춥니다.")
+	TeleportConsole:Append(string.format("%s%s (%d)", t("현재 place: "), currentPlaceLabel(), game.PlaceId))
+	TeleportConsole:Append(t("모드 입장 전 스킨 조건은 자동으로 맞춥니다."))
 end)
 
 startAutomationWorker()
@@ -4710,6 +4988,8 @@ env.__StaycationToolkitTest = {
 	moveState = moveState,
 	flyState = flyState,
 	speedState = speedState,
+	currentLang = CURRENT_LANG,
+	translate = t,
 	startFly = startFly,
 	stopFly = stopFly,
 	noclipState = noclipState,
