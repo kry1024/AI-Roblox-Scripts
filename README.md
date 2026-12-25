@@ -1,23 +1,26 @@
 # AI Roblox Scripts
 
-AI 가 작성한 로블록스 스크립트를 모아 두는 허브. 게임 하나당 스크립트 하나 — 루트에 `<이름>.luau`, 상세 문서는 `docs/<이름>.md`.
+A hub for Roblox scripts written by AI. One script per game — `<name>.luau` at the root, detailed docs in `docs/<name>.md` (English) and `docs/ko/<name>.md` (Korean).
 
-## 스크립트
+## Scripts
 
-| 스크립트 | 게임 | 내용 | 문서 |
+| Script | Game | Description | Docs |
 |---|---|---|---|
-| [`staycation-toolkit.luau`](staycation-toolkit.luau) | Secret Staycation (비밀 정착소) | Rayfield Gen2 통합 툴킷 — 스킨 수집 · 플레이어 · 이동 · 텔레포트 · 모드 자동화 · 재입장 복원 | [docs/staycation-toolkit.md](docs/staycation-toolkit.md) |
+| [`staycation-toolkit.luau`](staycation-toolkit.luau) | Secret Staycation | Rayfield Gen2 all-in-one toolkit — skin collection · player · movement · teleport · mode automation · rejoin restore | [docs/staycation-toolkit.md](docs/staycation-toolkit.md) · [한국어](docs/ko/staycation-toolkit.md) |
+| [`drive-cars-down-a-hill-autofarm.luau`](drive-cars-down-a-hill-autofarm.luau) | 🐮🚗 Drive Cars Down A Hill! | Checkpoint teleport auto coin farming (CP2–CP6 → rejoin same server loop) · auto-buy cheap unowned vehicles · rejoin restore | [docs/drive-cars-down-a-hill-autofarm.md](docs/drive-cars-down-a-hill-autofarm.md) · [한국어](docs/ko/drive-cars-down-a-hill-autofarm.md) |
 
-## 불러오기
+## Loading
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scripts/main/staycation-toolkit.luau"))()
 ```
 
-각 스크립트의 상세 문서 첫머리에 같은 형식의 한 줄 로더가 있다. 공통 요구사항: Real executor, Rayfield Gen2 (`https://sirius.menu/gen2`).
+Each script's doc starts with the same one-line loader. Common requirements: Real executor, Rayfield Gen2 (`https://sirius.menu/gen2`).
 
-## 스크립트 추가 규칙
+Cracked scripts live in [kry1024/Cracked-Roblox-Script](https://github.com/kry1024/Cracked-Roblox-Script).
 
-- `main` 루트에 `<게임>-<이름>.luau` 단일 파일로 올린다.
-- 문서는 `docs/<같은 이름>.md` 에 쓰고, 위 표에 한 줄 추가한다.
-- 파일 상단 주석에 라이브 덤프 기준 place ID · placeVersion · 안티치트 요약을 남긴다.
+## Rules for adding scripts
+
+- Upload a single file `<game>-<name>.luau` to the `main` root.
+- Write the English doc at `docs/<same name>.md` and the Korean doc at `docs/ko/<same name>.md`, and add a row to the table above.
+- Leave the live-dump place ID · placeVersion · anticheat summary in the header comment at the top of the file.
