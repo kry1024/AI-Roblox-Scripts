@@ -162,6 +162,13 @@ if env.__StaycationToolkit then
 	env.__StaycationToolkit = nil
 end
 
+-- Single-run lock: a second load must kill the previous automation worker first,
+-- otherwise the old worker keeps the old state and the new test export is inert.
+if env.__StaycationToolkitRunning then
+	return
+end
+env.__StaycationToolkitRunning = true
+
 -- 이전 실행이 남긴 관전 카메라/연결 정리
 if env.__StaycationToolkitCleanup then
 	pcall(env.__StaycationToolkitCleanup)
@@ -642,6 +649,8 @@ local automationState = {
 	jpPlayAgainAt = 0,
 	jpPlayAgainCount = 0,
 	jpPlayAgainTries = 0,
+	jpGodHold = false,
+	jpGodHoldConnection = nil,
 	guardActive = false,
 	homeBlockedSeen = 0,
 	lastGuardRefresh = 0,
@@ -4231,6 +4240,25 @@ local function processAutoJuiceParty(ctx)
 		return
 	end
 
+	-- Stay at range: too close (<12) lets enemies hit reliably; back off with a
+	-- strafing PivotTo so incoming shots miss while our own shots still validate
+	-- (server allows |root-pos| <= 30 + strawOffset + vel*0.4).
+	if distance < 12 and root then
+		local away = (root.Position - targetRoot.Position)
+		away = Vector3.new(away.X, 0, away.Z)
+		if away.Magnitude > 0.01 then
+			local strafe = Vector3.new(-away.Unit.Z, 0, away.Unit.X)
+			local step = (away.Unit * 8) + (strafe * 6)
+			pcall(function()
+				char:PivotTo(char:GetPivot() + step)
+			end)
+			automationState.jpWaitUntil = now + 0.34
+			setAutomationPhase("Juice Party: 교전 — SendShot", true)
+			-- fall through to shoot from the new position next tick
+			return
+		end
+	end
+
 	local strawHandler = getStrawHandlerModule()
 	local shotReplication = getShotReplicationModule()
 	if not strawHandler then
@@ -4242,24 +4270,57 @@ local function processAutoJuiceParty(ctx)
 		return
 	end
 
-	local okPoint, shootPoint = pcall(function()
-		return strawHandler:GetShootPointOfStraw(char)
+	-- Use the game's own shoot path: it computes the camera-based direction point,
+	-- runs local hit detection, and replicates the shot. Direct SendShot with a
+	-- hand-computed direction misses because the straw origin is offset and the
+	-- server validates position/time (now-1s, dist <= 30 + offset + vel*0.4).
+	local styleModule = nil
+	pcall(function()
+		local styleHandler = require(
+			ReplicatedStorage.PlayerSystems.ShootJuiceSystem.JuiceShootingStyleSystem.Modules.JuiceShootingStyleHandler
+		)
+		styleModule = styleHandler:GetJuiceShootingStyleModule(char)
 	end)
-	if not okPoint or not shootPoint then
-		return
-	end
-
-	local aim = targetRoot.Position + Vector3.new(0, 0.5, 0)
-	local direction = aim - shootPoint
-	if direction.Magnitude < 0.01 then
-		return
-	end
-	direction = direction.Unit
 
 	setAutomationPhase("Juice Party: 교전 — SendShot", true)
-	pcall(function()
-		shotReplication:SendShot(shootPoint, direction, workspace:GetServerTimeNow())
-	end)
+	if styleModule and type(styleModule.Shoot) == "function" and type(styleModule._getShootDirectionPoint) == "function" then
+		local camera = workspace.CurrentCamera
+		local savedCameraType = camera and camera.CameraType
+		local savedCameraCFrame = camera and camera.CFrame
+		local okShot = pcall(function()
+			camera.CameraType = Enum.CameraType.Scriptable
+			camera.CFrame = CFrame.lookAt(camera.CFrame.Position, targetRoot.Position + Vector3.new(0, 0.5, 0))
+			local shootPoint = strawHandler:GetShootPointOfStraw(char)
+			local directionPoint = styleModule:_getShootDirectionPoint()
+			local lookVector = CFrame.lookAt(shootPoint, directionPoint).LookVector
+			styleModule:Shoot(shootPoint, lookVector, nil, workspace:GetServerTimeNow())
+		end)
+		if camera and savedCameraCFrame then
+			camera.CFrame = savedCameraCFrame
+			if savedCameraType and savedCameraType ~= Enum.CameraType.Scriptable then
+				camera.CameraType = savedCameraType
+			end
+		end
+		if not okShot then
+			pcall(function()
+				local shootPoint = strawHandler:GetShootPointOfStraw(char)
+				local aim = targetRoot.Position + Vector3.new(0, 0.5, 0)
+				local direction = aim - shootPoint
+				if direction.Magnitude > 0.01 then
+					shotReplication:SendShot(shootPoint, direction.Unit, workspace:GetServerTimeNow())
+				end
+			end)
+		end
+	else
+		pcall(function()
+			local shootPoint = strawHandler:GetShootPointOfStraw(char)
+			local aim = targetRoot.Position + Vector3.new(0, 0.5, 0)
+			local direction = aim - shootPoint
+			if direction.Magnitude > 0.01 then
+				shotReplication:SendShot(shootPoint, direction.Unit, workspace:GetServerTimeNow())
+			end
+		end)
+	end
 	automationState.jpWaitUntil = now + 0.34
 end
 
@@ -4332,9 +4393,37 @@ local function setAutoHideAndSeek(enabled)
 	automationLog(enabled and "Hide and Seek 자동 ON" or "Hide and Seek 자동 OFF")
 end
 
+local function setJuicePartyGodHold(enabled)
+	automationState.jpGodHold = enabled == true
+	if automationState.jpGodHoldConnection then
+		pcall(function()
+			automationState.jpGodHoldConnection:Disconnect()
+		end)
+		automationState.jpGodHoldConnection = nil
+	end
+	if not automationState.jpGodHold then
+		return
+	end
+	automationState.jpGodHoldConnection = RunService.Heartbeat:Connect(function()
+		if not automationState.jpGodHold then
+			return
+		end
+		-- Juice Party damage is LifeBar LifeLeft (server-owned attribute), not Humanoid.Health.
+		-- The server owns LifeLeft, so client-side pinning cannot make the character
+		-- invulnerable. Keep Humanoid.Health topped up (covers fall/Humanoid damage)
+		-- and rely on distance/strafe in processAutoJuiceParty to avoid being hit.
+		local character = LocalPlayer and LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid and humanoid.Health > 0 and humanoid.Health < humanoid.MaxHealth then
+			humanoid.Health = humanoid.MaxHealth
+		end
+	end)
+end
+
 local function setAutoJuiceParty(enabled)
 	enabled = enabled == true
 	automationState.autoJuiceParty = enabled
+	setJuicePartyGodHold(enabled)
 	automationState.jpWaitUntil = 0
 	automationState.jpLastTeamPoints = nil
 	automationState.jpEndToken = nil

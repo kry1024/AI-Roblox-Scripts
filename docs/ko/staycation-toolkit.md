@@ -4,7 +4,7 @@
 
 비밀 정착소(Secret Staycation)용 단일 파일 Luau 툴킷. 0xKun1 UI (내장, 오프라인) GUI, Real executor 에서 라이브 검증.
 
-- `staycation-toolkit.luau` — 8,814줄 / 1,147,515 B (0xKun1 UI 라이브러리 내장; 로컬 git으로 푸시)
+- `staycation-toolkit.luau` — 8,903줄 / 1,151,510 B (0xKun1 UI 라이브러리 내장; 로컬 git으로 푸시)
 - 대상 place: Home `15240723287` · Hide and Seek `17866306278` · Juice Party `133333001204850`
 - 모든 이동은 `Character:PivotTo` 와 게임 정식 리모트 호출로만 한다. `BodyGyro` / `BodyVelocity` 는 만들지 않는다 — 게임 안티치트의 1번 검사가 `HumanoidRootPart` / `Torso` 의 해당 인스턴스 존재 여부를 본다.
 
