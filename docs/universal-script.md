@@ -2,9 +2,9 @@
 
 # universal-script
 
-Single-file, game-agnostic Roblox toolkit. Rayfield Gen2 GUI, live-verified on Real executor. Developer: 0xKun1
+Single-file, game-agnostic Roblox toolkit. GUI: embedded 0xKun1 UI (offline, no remote dependency), live-verified on Real executor. Developer: 0xKun1
 
-- `universal-script.luau` — 2,105 lines / 55,137 B
+- `universal-script.luau` — 5,631 lines / 984,939 B
 - Verified in: `[Up] It's Just a Baseplate` — place `123974602339071` (placeVersion 1250)
 - Anticheat: none detected (live dump) — DataModel `__index`/`__namecall`/`__newindex` are plain C closures, `LikelyHooked=false`, 0 injected per-frame connections. The place's `MainGui.LocalScript` is a shop / tool / baseplate settings menu, not an anticheat; no hack / kick / report remote or detection loop was found. The silent-aim broker passes every non-owned call straight through.
 - Five tabs: **Visuals** · **Combat** · **Movement** · **Teleport** · **Server**. No game-specific remote or hard-coded place ID is used.
@@ -70,7 +70,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 - **Rejoin:** `TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)`; refuses reserved servers with an empty JobId.
 - **Server hop:** `GET https://games.roblox.com/v1/games/{placeId}/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true` for up to 3 pages (cursor URL-encoded through `HttpService`), parses `id` / `playing`, skips the current JobId and full servers, and joins the least-full candidate. The endpoint returned HTTP 200 during the live probe.
 - **Session info console:** place ID, JobId, executor name, player count, broker state.
-- **Unload Universal Script:** disconnects every connection, clears the broker owner, restores walk speed / jump power / noclip / fly / lighting, removes every Drawing object, unloads the Rayfield window and clears the `getgenv` keys.
+- **Unload Universal Script:** disconnects every connection, clears the broker owner, restores walk speed / jump power / noclip / fly / lighting, removes every Drawing object, unloads the 0xKun1 UI window and clears the `getgenv` keys.
 
 ### Duplicate run, reload and cleanup
 
@@ -88,7 +88,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 ## Requirements
 
 - Real executor: `getgenv`, `hookmetamethod`, `getnamecallmethod`, `Drawing` (`Square`, `Line`, `Text`, `Circle`; `TextBounds`), `request`, `setclipboard`/`toclipboard`, `identifyexecutor`, `VirtualUser`, `HttpService:UrlEncode`.
-- Rayfield Gen2 — `https://sirius.menu/gen2` (3 load attempts; the script aborts with a warning if all fail).
+- GUI: embedded 0xKun1 UI (offline, no remote dependency).
 - `getgenv().__UniversalScriptAPI` is a small inspection surface used for verification (state, counts, hook/fly state, handles, cleanup). The UI does not depend on it.
 
 ## Known limitations

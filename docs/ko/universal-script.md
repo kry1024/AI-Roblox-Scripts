@@ -2,9 +2,9 @@
 
 # universal-script
 
-게임에 종속되지 않는 단일 파일 로블록스 툴킷. Rayfield Gen2 GUI, Real executor 에서 라이브 검증. Developer: 0xKun1
+게임에 종속되지 않는 단일 파일 로블록스 툴킷. GUI: 내장 0xKun1 UI(오프라인, 원격 의존성 없음), Real executor 에서 라이브 검증. Developer: 0xKun1
 
-- `universal-script.luau` — 2,105줄 / 55,137 B
+- `universal-script.luau` — 5,631줄 / 984,939 B
 - 검증 place: `[Up] 그냥 베이스플레이트일 뿐이에요.` — place `123974602339071` (placeVersion 1250)
 - 안티치트: 없음(라이브 덤프) — DataModel `__index`/`__namecall`/`__newindex` 모두 일반 C 클로저(`LikelyHooked=false`), 주입된 per-frame 연결 0개. 이 place 의 `MainGui.LocalScript` 는 상점·툴·베이스플레이트 설정 메뉴이며 안티치트가 아니다. hack·kick·report 리모트나 감지 루프도 발견되지 않았다. 사일런트 에임 브로커는 소유자가 없는 모든 호출을 그대로 통과시킨다.
 - 탭 5개: **Visuals** · **Combat** · **Movement** · **Teleport** · **Server**. 게임별 리모트나 하드코딩된 place ID 를 쓰지 않는다.
@@ -70,7 +70,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 - **재입장:** `TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)`. JobId 가 빈 예약 서버에서는 거부한다.
 - **서버 호핑:** `GET https://games.roblox.com/v1/games/{placeId}/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true` 를 최대 3페이지 조회한다(커서는 `HttpService` 로 URL 인코딩). `id` / `playing` 을 파싱해 현재 JobId 와 가득 찬 서버를 건너뛰고, 가장 한산한 후보에 접속한다. 라이브 probe 에서 HTTP 200 을 확인했다.
 - **세션 정보 콘솔:** place ID, JobId, executor 이름, 플레이어 수, 브로커 상태 출력.
-- **Universal Script 언로드:** 모든 연결을 끊고, 브로커 소유자를 비우고, 이동 속도 / 점프력 / 노클립 / 플라이 / Lighting 을 복원하고, 모든 Drawing 객체와 Rayfield 창을 제거하고, `getgenv` 키를 정리한다.
+- **Universal Script 언로드:** 모든 연결을 끊고, 브로커 소유자를 비우고, 이동 속도 / 점프력 / 노클립 / 플라이 / Lighting 을 복원하고, 모든 Drawing 객체와 0xKun1 UI 창을 제거하고, `getgenv` 키를 정리한다.
 
 ### 중복 실행·리로드·정리
 
@@ -88,7 +88,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 ## 요구사항
 
 - Real executor: `getgenv`, `hookmetamethod`, `getnamecallmethod`, `Drawing`(`Square`, `Line`, `Text`, `Circle`; `TextBounds`), `request`, `setclipboard`/`toclipboard`, `identifyexecutor`, `VirtualUser`, `HttpService:UrlEncode`.
-- Rayfield Gen2 — `https://sirius.menu/gen2` (3회 로드 시도, 모두 실패하면 경고를 남기고 중단).
+- GUI: 내장 0xKun1 UI(오프라인, 원격 의존성 없음).
 - `getgenv().__UniversalScriptAPI` 는 검증용 소형 조회 표면이다(state, 카운트, 훅/플라이 상태, 핸들, cleanup). UI 는 이에 의존하지 않는다.
 
 ## 알려진 제한

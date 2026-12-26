@@ -2,9 +2,9 @@
 
 # drive-cars-down-a-hill-autofarm
 
-Single-file Luau script for 🐮🚗 Drive Cars Down A Hill!. Rayfield Gen2 GUI, live-verified on Real executor. Developer: 0xKun1
+Single-file Luau script for 🐮🚗 Drive Cars Down A Hill!. GUI: embedded 0xKun1 UI (offline, no remote dependency), live-verified on Real executor. Developer: 0xKun1
 
-- `drive-cars-down-a-hill-autofarm.luau` — 1,154 lines / 39,751 B
+- `drive-cars-down-a-hill-autofarm.luau` — 4,680 lines / 969,549 B
 - Target place: `15200690018` (placeVersion 112)
 - Anticheat: no client anticheat (live dump) — 0 DataModel metatable hooks, 0 `HackDetected`/kick·ban checks, 0 remotes named kick/ban/report/detect/hack/cheat. One `__namecall` guard per session + `PivotTo`-only movement (no `BodyGyro`/`BodyVelocity`)
 - Two automations: **Auto Coin** (CP2–CP6 checkpoint teleport farming → rejoin the same server repeatedly) · **Auto Buy** (auto-buys the cheapest unowned vehicles first)
@@ -22,7 +22,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 | Auto Coin | Spawn Beater → sit in driver seat → `PivotTo` CP2–CP6 → rejoin the same server repeatedly. About $40,000–$50,000 per run |
 | Auto Buy | When balance is sufficient, buys shop-visible vehicles (V2 chassis, excluding `Unavailable`, unowned) cheapest first |
 | Rejoin restore | After rejoining via `queue_on_teleport`, reloads the script and restores toggles that were on, continuing farming/buying |
-| GUI | Rayfield Gen2 — window "Drive Cars Down A Hill 오토팜" (Auto Farm), tab "자동화" (Automation): status text · Auto Coin toggle · Auto Buy toggle · autofarm log console · unload script button |
+| GUI | 0xKun1 UI (embedded, offline, no remote dependency) — window "Drive Cars Down A Hill 오토팜" (Auto Farm), tab "자동화" (Automation): status text · Auto Coin toggle · Auto Buy toggle · autofarm log console · unload script button |
 
 ## How it works
 
@@ -78,5 +78,5 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 ## Requirements
 
 - Real executor (uses `HttpGet`, `loadstring`, `getgenv`, `readfile`, `queue_on_teleport`, `clear_teleport_queue`, `hookmetamethod`, `getnamecallmethod`)
-- Rayfield Gen2 — https://sirius.menu/gen2 (3 retries; on failure continues in the background without GUI — Auto Coin/Buy and rejoin restore keep working; re-run the script to turn it off)
+- GUI: embedded 0xKun1 UI (offline, no remote dependency)
 - To use the `readfile` fallback for rejoin restore, copy the script file into the Real Workspace (when online it is fetched from raw GitHub first)

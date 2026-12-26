@@ -2,9 +2,9 @@
 
 # staycation-toolkit
 
-비밀 정착소(Secret Staycation)용 단일 파일 Luau 툴킷. Rayfield Gen2 GUI, Real executor 에서 라이브 검증.
+비밀 정착소(Secret Staycation)용 단일 파일 Luau 툴킷. GUI: 내장 0xKun1 UI(오프라인, 원격 의존성 없음), Real executor 에서 라이브 검증.
 
-- `staycation-toolkit.luau` — 5,048줄 / 186,080 B
+- `staycation-toolkit.luau` — 8,574줄 / 1,110,840 B
 - 대상 place: Home `15240723287` · Hide and Seek `17866306278` · Juice Party `133333001204850`
 - 모든 이동은 `Character:PivotTo` 와 게임 정식 리모트 호출로만 한다. `BodyGyro` / `BodyVelocity` 는 만들지 않는다 — 게임 안티치트의 1번 검사가 `HumanoidRootPart` / `Torso` 의 해당 인스턴스 존재 여부를 본다.
 
@@ -56,7 +56,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 - 점프력은 `SkinModule.JumpPower` 를 직접 수정하고, 슬라이더를 건드린 뒤(`jumpDirty`)에만 `CharacterAdded` 마다 재적용한다. 기본값 복원 버튼은 dirty 를 끄고 cleanup(언로드/재실행)은 13(게임 기본값)으로 되돌린다.
 - 비행은 걷기와 같은 복제 경로만 쓴다(2026-12-23 v10, 관찰자 클라이언트 실측): 시작 시 핸들러 `CanMove=false` + `ControllableTrigger` 잠금(`SetControllableTrigger(false)` → `LockControllableTrigger()`)으로 게임 컨트롤러의 StandUp/발판 되돌리기를 막고, 매 프레임 카메라 기준 WASD + Space/LeftCtrl 방향으로 레그 타깃을 이동해 `LegBasePos` 동기화 + `BulkMoveHandler` 에 **레그베이스만** 등록하고 몸통 `AssemblyLinearVelocity` 를 같은 속도로 구동하며 `AlignOrientation` 으로 카메라 응시(RotateBody 미러)를 적용한다. 몸통/세그먼트를 직접 BulkMove/PivotTo 하면 로컬에만 보이고 다른 클라이언트에 복제되지 않으며(앵커든 언앵커든), 레그베이스만 등록하면 몸통은 소켓이 못 끌어올려 떨어지고, 속도만 주면 레그 타깃에 묶여 뜨지 않는다 — 세 가지가 함께여야 타인 화면에 통째로 보인다. 입력이 없으면 속도를 0으로 해 제자리 호버링한다. 종료 시 아래로 레이캐스트해 지면 위에 내려놓고 `CanMove`·트리거 잠금을 복원한다. GUI 언로드(`Window:Unload`) 시에도 cleanup 이 실행돼 속도 loop · 비행 · 연속 발사 반복이 정리된다.
 - 노클립은 캐릭터 전 파츠의 `CanCollide=false` 를 매 Stepped 강제한다(게임/서버가 되돌리는 경우 대비). 시작 전 충돌 맵을 저장해 끄면 그대로 복원하고, 새 캐릭터가 스폰되면 켜진 상태로 자동 재적용한다. 비행과 함께 켜면 벽을 통과하며 날 수 있다(2026-12-23 라이브 검증: ON 시 충돌 0/29, OFF 시 저장 맵 복원, 콘솔 오류 없음).
-- 언어는 이동 탭 하단 드롭다운(한국어/English/中文/日本語)에서 바꿀 수 있다. 한국어 원문 키 사전으로 GUI 이름·설명·알림을 번역하고, 선택은 `getgenv().__StaycationToolkitLang` 에 저장해 같은 세션의 다음 로드에도 유지한다. 변경 시 cleanup + GUI Unload 후 Workspace 파일로 재로드한다(재입장 큐는 한국어 원문 그대로 유지). Rayfield 기본 폰트(`rbxassetid://12187365364`)는 CJK 글리프가 없어 zh/ja에서는 `SourceHanSansSC/JP` 로 교체한다. 초기값은 저장값이 없으면 `LocalizationService.LocaleId` 로 결정한다(2026-12-24 라이브 검증: en/zh/ja/ko 화면 표시, 콘솔 오류 없음).
+- 언어는 이동 탭 하단 드롭다운(한국어/English/中文/日本語)에서 바꿀 수 있다. 한국어 원문 키 사전으로 GUI 이름·설명·알림을 번역하고, 선택은 `getgenv().__StaycationToolkitLang` 에 저장해 같은 세션의 다음 로드에도 유지한다. 변경 시 cleanup + GUI Unload 후 Workspace 파일로 재로드한다(재입장 큐는 한국어 원문 그대로 유지). 내장 0xKun1 UI의 기본 폰트(JetBrains Mono)는 CJK 글리프가 없어 zh/ja에서는 `SourceHanSansSC/JP` 로 교체한다. 초기값은 저장값이 없으면 `LocalizationService.LocaleId` 로 결정한다(2026-12-24 라이브 검증: en/zh/ja/ko 화면 표시, 콘솔 오류 없음).
 
 ### 모드 자동화
 
@@ -76,5 +76,5 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 ## 요구사항
 
 - Real executor (`request`, `hookmetamethod`, `queue_on_teleport`, `readfile`, `getgenv` 사용)
-- Rayfield Gen2 — `https://sirius.menu/gen2` 에서 로드 (3회 재시도; 모두 실패하면 GUI만 no-op 스텁으로 우회하고 자동화·재입장 복원·홈 방어는 계속 동작 — 2026-12-23)
+- GUI: 내장 0xKun1 UI(오프라인, 원격 의존성 없음)
 - 재입장 복원을 쓰려면 `staycation-toolkit.luau` 를 Real Workspace(`Real/Workspace/staycation-toolkit.luau`)에 복사해 둔다

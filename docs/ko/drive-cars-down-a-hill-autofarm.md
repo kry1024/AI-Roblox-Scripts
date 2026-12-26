@@ -2,9 +2,9 @@
 
 # drive-cars-down-a-hill-autofarm
 
-🐮🚗 Drive Cars Down A Hill!용 단일 파일 Luau 스크립트. Rayfield Gen2 GUI, Real executor 에서 라이브 검증. Developer: 0xKun1
+🐮🚗 Drive Cars Down A Hill!용 단일 파일 Luau 스크립트. GUI: 내장 0xKun1 UI(오프라인, 원격 의존성 없음), Real executor 에서 라이브 검증. Developer: 0xKun1
 
-- `drive-cars-down-a-hill-autofarm.luau` — 1,154줄 / 39,751 B
+- `drive-cars-down-a-hill-autofarm.luau` — 4,680줄 / 969,549 B
 - 대상 place: `15200690018` (placeVersion 112)
 - 안티치트: 클라이언트 안티치트 없음(라이브 덤프) — DataModel 메타테이블 훅 0개, `HackDetected`/kick·ban 검사 0건, kick/ban/report/detect/hack/cheat 이름의 리모트 0개. 세션당 1회 `__namecall` 가드 + `PivotTo` 전용 이동(`BodyGyro`/`BodyVelocity` 미사용)
 - 자동화 두 가지: **자동 코인**(CP2~CP6 체크포인트 텔레포트 파밍 → 같은 서버 재입장 반복) · **자동 구매**(싼 미보유 차량부터 자동 구매)
@@ -22,7 +22,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 | 자동 코인 | Beater 소환 → 운전석 탑승 → CP2~CP6 `PivotTo` → 같은 서버 재입장 반복. 판당 약 $40,000~$50,000 |
 | 자동 구매 | 잔액이 충분해지면 상점 표시 차량(V2 섀시, `Unavailable` 제외, 미보유)을 싼 순서로 구매 |
 | 재입장 복원 | `queue_on_teleport` 로 재입장 후 스크립트를 다시 불러 켜 둔 토글을 복원하고 파밍·구매를 이어 감 |
-| GUI | Rayfield Gen2 — 창 "Drive Cars Down A Hill 오토팜", 탭 "자동화": 상태 텍스트 · 자동 코인 토글 · 자동 구매 토글 · 오토팜 로그 콘솔 · 스크립트 언로드 버튼 |
+| GUI | 내장 0xKun1 UI(오프라인, 원격 의존성 없음) — 창 "Drive Cars Down A Hill 오토팜", 탭 "자동화": 상태 텍스트 · 자동 코인 토글 · 자동 구매 토글 · 오토팜 로그 콘솔 · 스크립트 언로드 버튼 |
 
 ## 동작 요약
 
@@ -78,5 +78,5 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 ## 요구사항
 
 - Real executor (`HttpGet`, `loadstring`, `getgenv`, `readfile`, `queue_on_teleport`, `clear_teleport_queue`, `hookmetamethod`, `getnamecallmethod` 사용)
-- Rayfield Gen2 — https://sirius.menu/gen2 (3회 재시도; 실패 시 GUI 없이 백그라운드로 계속 — 자동 코인/구매·재입장 복원은 유지되며 끄려면 스크립트 재실행)
+- GUI: 내장 0xKun1 UI(오프라인, 원격 의존성 없음)
 - 재입장 복원의 `readfile` 폴백을 쓰려면 스크립트 파일을 Real Workspace 에 복사해 둘 것 (온라인이면 raw GitHub 에서 먼저 받는다)
