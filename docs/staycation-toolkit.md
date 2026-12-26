@@ -2,9 +2,9 @@
 
 # staycation-toolkit
 
-Single-file Luau toolkit for Secret Staycation. GUI: embedded 0xKun1 UI (offline, no remote dependency), live-verified on Real executor.
+Single-file Luau toolkit for Secret Staycation. 0xKun1 UI (embedded offline fork of Rayfield Gen2), live-verified on Real executor.
 
-- `staycation-toolkit.luau` — 8,574 lines / 1,110,840 B
+- `staycation-toolkit.luau` — 5,048 lines / 186,080 B
 - Target places: Home `15240723287` · Hide and Seek `17866306278` · Juice Party `133333001204850`
 - All movement uses only `Character:PivotTo` and official game remote calls. It never creates `BodyGyro` / `BodyVelocity` — the game anticheat's first check looks for those instances on `HumanoidRootPart` / `Torso`.
 
@@ -56,7 +56,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 - Jump power directly modifies `SkinModule.JumpPower` and is re-applied on each `CharacterAdded` only after the slider is touched (`jumpDirty`). The restore defaults button clears dirty, and cleanup (unload/re-run) resets it to 13 (the game default).
 - Fly uses only the same replication path as walking (2026-12-23 v10, measured on an observer client): on start, it sets handler `CanMove=false` + `ControllableTrigger` lock (`SetControllableTrigger(false)` → `LockControllableTrigger()`) to stop the game controller's StandUp/platform rollback, then every frame moves the leg target in the camera-relative WASD + Space/LeftCtrl direction, synchronizes `LegBasePos`, registers **only the leg base** with `BulkMoveHandler`, drives the body `AssemblyLinearVelocity` at the same speed, and applies camera-facing (`AlignOrientation`, RotateBody mirror). Directly BulkMove/PivotTo-ing the body/segments only shows locally and doesn't replicate to other clients (anchored or not); registering only the leg base makes the body fall because the socket can't pull it up; giving only velocity keeps it tied to the leg target and it won't rise — all three together are needed for it to appear whole on others' screens. With no input, velocity is set to 0 to hover in place. On exit, it raycasts down to place the character on the ground and restores `CanMove` and the trigger lock. GUI unload (`Window:Unload`) also runs cleanup, clearing the speed loop, fly, and continuous-fire loop.
 - Noclip forces `CanCollide=false` on all character parts every Stepped (in case the game/server reverts it). It saves the collision map before starting and restores it on off; when a new character spawns, it auto-reapplies while on. With fly on, you can fly through walls (2026-12-23 live verified: ON → collisions 0/29, OFF → saved map restored, no console errors).
-- Language can be changed from the dropdown at the bottom of the Movement tab (한국어/English/中文/日本語). It translates GUI names, descriptions, and notifications from the Korean source key dictionary; the choice is stored in `getgenv().__StaycationToolkitLang` and persists to the next load in the same session. On change it runs cleanup + GUI Unload and reloads from the Workspace file (the rejoin queue keeps the Korean source as-is). The embedded 0xKun1 UI's default font (JetBrains Mono) lacks CJK glyphs, so zh/ja swap to `SourceHanSansSC/JP`. The initial value, if no saved value exists, is decided by `LocalizationService.LocaleId` (2026-12-24 live verified: en/zh/ja/ko screens display, no console errors).
+- Language can be changed from the dropdown at the bottom of the Movement tab (한국어/English/中文/日本語). It translates GUI names, descriptions, and notifications from the Korean source key dictionary; the choice is stored in `getgenv().__StaycationToolkitLang` and persists to the next load in the same session. On change it runs cleanup + GUI Unload and reloads from the Workspace file (the rejoin queue keeps the Korean source as-is). Rayfield's default font (`rbxassetid://12187365364`) lacks CJK glyphs, so zh/ja swap to `SourceHanSansSC/JP`. The initial value, if no saved value exists, is decided by `LocalizationService.LocaleId` (2026-12-24 live verified: en/zh/ja/ko screens display, no console errors).
 
 ### Mode automation
 
@@ -76,5 +76,5 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 ## Requirements
 
 - Real executor (uses `request`, `hookmetamethod`, `queue_on_teleport`, `readfile`, `getgenv`)
-- GUI: embedded 0xKun1 UI (offline, no remote dependency)
+- Rayfield Gen2 — loaded from `https://sirius.menu/gen2` (3 retries; if all fail, only the GUI falls back to a no-op stub and automation, rejoin restore, and home defense keep working — 2026-12-23)
 - To use rejoin restore, copy `staycation-toolkit.luau` into the Real Workspace (`Real/Workspace/staycation-toolkit.luau`)

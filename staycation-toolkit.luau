@@ -1,5 +1,4 @@
 -- Secret Staycation (비밀 정착소) — 통합 도구
--- GUI library: 0xKun1 UI (embedded, based on Rayfield Gen2) · Developer: 0xKun1
 --   · 스킨 수집 (현재 place 전용)
 --   · 플레이어 날리기 (게임 정식 Push 리모트 + 근접 PivotTo) · 관전 (로컬 카메라)
 --   · 모드/맵 텔레포트 (Play 리모트 / 출입구 Zone 진입 / Home TeleportAsync)
@@ -174,9 +173,9 @@ if type(clear_teleport_queue) == "function" then
 	pcall(clear_teleport_queue)
 end
 
--- 언어 사전: 한국어(기준) -> 영어/중국어/일본어. 키는 GUI 표시용 한국어 원문.
-local LANGUAGES = { ko = "한국어", en = "English", zh = "中文", ja = "日本語" }
-local LANG_ORDER = { "ko", "en", "zh", "ja" }
+-- Language dictionary: English is the source language; ko/zh/ja are translations.
+local LANGUAGES = { en = "English", ko = "한국어", zh = "中文", ja = "日本語" }
+local LANG_ORDER = { "en", "ko", "zh", "ja" }
 
 local function resolveLanguage()
 	local saved = nil
@@ -190,12 +189,12 @@ local function resolveLanguage()
 	pcall(function()
 		detected = tostring(game:GetService("LocalizationService").LocaleId or "")
 	end)
-	if detected:sub(1, 2) == "ko" then
-		return "ko"
-	elseif detected:sub(1, 2) == "ja" then
+	if detected:sub(1, 2) == "ja" then
 		return "ja"
 	elseif detected:sub(1, 2) == "zh" then
 		return "zh"
+	elseif detected:sub(1, 2) == "ko" then
+		return "ko"
 	end
 	return "en"
 end
@@ -290,18 +289,231 @@ local STRINGS = {
 	["언어 변경 시 GUI가 새 언어로 다시 로드됩니다."] = { en = "Changing the language reloads the GUI in the new language.", zh = "更改语言会以新语言重新加载界面。", ja = "言語を変更すると新しい言語でGUIを再読み込みします。" },
 	["보유 "] = { en = "Owned ", zh = "已拥有 ", ja = "所持 " },
 	["종"] = { en = "", zh = "种", ja = "種" },
+	["준비 완료"] = { en = "Ready", zh = "准备就绪", ja = "準備完了" },
+	["홈 방어"] = { en = "Home guard", zh = "Home 防护", ja = "ホーム防御" },
+	["설치"] = { en = "installed", zh = "已安装", ja = "インストール済み" },
+	["미설치"] = { en = "not installed", zh = "未安装", ja = "未インストール" },
+	["수집 완료"] = { en = "Collection complete", zh = "收集完成", ja = "収集完了" },
+	["수집 안 함"] = { en = "Not collected", zh = "未收集", ja = "未収集" },
+	["실패"] = { en = "Failed", zh = "失败", ja = "失敗" },
+	["안내"] = { en = "Info", zh = "提示", ja = "案内" },
+	["관전"] = { en = "Spectate", zh = "观战", ja = "観戦" },
+	["관전 종료"] = { en = "Spectate stopped", zh = "观战结束", ja = "観戦終了" },
+	["발사"] = { en = "Launched", zh = "已发射", ja = "発射済み" },
+	["이동 불가"] = { en = "Cannot move", zh = "无法移动", ja = "移動不可" },
+	["먼저 대상 플레이어를 선택하세요."] = { en = "Select a target player first.", zh = "请先选择目标玩家。", ja = "先に対象プレイヤーを選択してください。" },
+	["캐릭터가 없습니다. 스폰된 뒤 다시 시도하세요."] = { en = "No character. Try again after spawning.", zh = "角色不存在。出生后重试。", ja = "キャラがいません。スポーン後に再試行してください。" },
+	["다음 이동 시 도착하자마자 수집을 시작합니다."] = { en = "Collection starts immediately on arrival after the next teleport.", zh = "下次传送到达后立即开始收集。", ja = "次回のテレポート到着直後に収集を開始します。" },
+	["예약된 큐도 함께 지웠습니다."] = { en = "The queued teleport was cleared too.", zh = "已排队的传送也一并清除。", ja = "予約済みキューも一緒に削除しました。" },
+	["플레이어 선택"] = { en = "Select a player", zh = "选择玩家", ja = "プレイヤーを選択" },
+	["현재 상태"] = { en = "Current Status", zh = "当前状态", ja = "現在の状態" },
+	["상태 확인 중..."] = { en = "Checking status...", zh = "正在确认状态...", ja = "状態を確認中..." },
+	["자동화 로그"] = { en = "Automation Log", zh = "自动化日志", ja = "自動化ログ" },
+	["수집 중..."] = { en = "Collecting...", zh = "收集中...", ja = "収集中..." },
+	["자동 수집"] = { en = "Auto Collect", zh = "自动收集", ja = "自動収集" },
 	["모드 입장 전 스킨 조건은 자동으로 맞춥니다."] = { en = "Skin requirements are met automatically before entering a mode.", zh = "进入模式前会自动满足皮肤条件。", ja = "モード入場前のスキン条件は自動で揃えます。" },
+	["이미 수집 중입니다."] = { en = "Already collecting.", zh = "正在收集中。", ja = "すでに収集中です。" },
+	["FoundUncollectedSkin 리모트가 없습니다. 이 place 에서는 수집할 수 없습니다."] = { en = "FoundUncollectedSkin remote is missing. Cannot collect in this place.", zh = "缺少 FoundUncollectedSkin 远程事件，此场所无法收集。", ja = "FoundUncollectedSkin リモートがありません。このプレイスでは収集できません。" },
+	["스트리밍 훑기"] = { en = "Streaming sweep", zh = "流式扫描", ja = "ストリーミング走査" },
+	["개 지점 요청"] = { en = " points requested", zh = " 个点已请求", ja = " 個地点を要求" },
+	["라운드 시작 대기 중…"] = { en = "Waiting for round start…", zh = "等待回合开始…", ja = "ラウンド開始待ち…" },
+	["원래 위치로 복귀했습니다."] = { en = "Returned to the original position.", zh = "已返回原位置。", ja = "元の位置に戻りました。" },
+	["개 획득 완료"] = { en = " collected", zh = " 个已获得", ja = " 個獲得完了" },
+	["개 획득"] = { en = " collected", zh = " 个已获得", ja = " 個獲得" },
+	["개 실패"] = { en = " failed", zh = " 个失败", ja = " 個失敗" },
+	["연속 발사 중지"] = { en = "Repeat launch stopped", zh = "连续发射已停止", ja = "連続発射を停止" },
+	["연속 발사 시작"] = { en = "Repeat launch started", zh = "连续发射已开始", ja = "連続発射を開始" },
+	["위로"] = { en = "up", zh = "上", ja = "上" },
+	["대상이 없습니다. 대상 플레이어를 선택하세요."] = { en = "No target. Select a target player.", zh = "没有目标。请选择目标玩家。", ja = "対象がいません。対象プレイヤーを選択してください。" },
+	["관전 종료 — 내 캐릭터로 카메라 복귀"] = { en = "Spectate ended — camera returned to my character", zh = "观战结束——相机已返回我的角色", ja = "観戦終了 — カメラを自分のキャラに戻しました" },
+	["퇴장 — 관전 자동 종료"] = { en = " left — spectate auto-ended", zh = " 已离开——观战自动结束", ja = " が退出 — 観戦を自動終了" },
+	["관전 시작"] = { en = "Spectating", zh = "开始观战", ja = "観戦開始" },
+	["관전 중이 아닙니다."] = { en = "Not spectating.", zh = "未在观战。", ja = "観戦中ではありません。" },
+	["의 캐릭터가 아직 로드되지 않았습니다."] = { en = "'s character is not loaded yet.", zh = "的角色尚未加载。", ja = "のキャラはまだロードされていません。" },
+	["비행 종료 — 지면으로 착지하고 이동 상태를 복원했습니다."] = { en = "Flight ended — landed and restored movement state.", zh = "飞行结束——已着陆并恢复移动状态。", ja = "飛行終了 — 着陸して移動状態を復元しました。" },
+	["노클립 종료 — 충돌을 복원했습니다."] = { en = "Noclip off — collision restored.", zh = "穿墙关闭——碰撞已恢复。", ja = "ノークリップ終了 — 衝突を復元しました。" },
+	["노클립 실패 — 캐릭터가 없습니다. 스폰된 뒤 다시 시도하세요."] = { en = "Noclip failed — no character. Try again after spawning.", zh = "穿墙失败——角色不存在。出生后重试。", ja = "ノークリップに失敗 — キャラがいません。スポーン後に再試行してください。" },
+	["노클립 켜짐 — 캐릭터가 벽을 통과합니다."] = { en = "Noclip on — passes through walls.", zh = "穿墙开启——可穿过墙壁。", ja = "ノークリップ有効 — 壁を抜けます。" },
+	["노클립 실패"] = { en = "Noclip failed", zh = "穿墙失败", ja = "ノークリップ失敗" },
+	["노클립 꺼짐 — 충돌을 복원했습니다."] = { en = "Noclip off — collision restored.", zh = "穿墙关闭——碰撞已恢复。", ja = "ノークリップ終了 — 衝突を復元しました。" },
+	["새 캐릭터에 노클립을 다시 적용했습니다."] = { en = "Noclip re-applied to the new character.", zh = "已对新角色重新启用穿墙。", ja = "新しいキャラにノークリップを再適用しました。" },
+	["새 캐릭터 노클립 재적용 실패."] = { en = "Failed to re-apply noclip to the new character.", zh = "对新角色重新启用穿墙失败。", ja = "新しいキャラへのノークリップ再適用に失敗しました。" },
+	["이동 속도 16 · 점프력 13 으로 되돌렸습니다."] = { en = "Reset walk speed to 16 and jump power to 13.", zh = "移动速度重置为16、跳跃力为13。", ja = "移動速度を16、ジャンプ力を13に戻しました。" },
+	["비행 시작 — WASD(카메라 기준) · Space 상승 · LeftCtrl 하강"] = { en = "Flight started — WASD (camera-relative) · Space up · LeftCtrl down", zh = "飞行开始——WASD（相机相对）· Space 上升 · LeftCtrl 下降", ja = "飛行開始 — WASD（カメラ基準）· Space上昇 · LeftCtrl下降" },
+	["비행 실패"] = { en = "Flight failed", zh = "飞行失败", ja = "飛行失敗" },
+	["홈 텔레포트 방어 설치 실패: "] = { en = "Home teleport guard install failed: ", zh = "Home 传送防护安装失败：", ja = "ホームテレポート防御の設置に失敗: " },
+	["재입장 큐 실패: "] = { en = "Rejoin queue failed: ", zh = "重入队列失败：", ja = "再入場キューの失敗: " },
+	["현재 place에는 포인트/리워드 시스템이 없습니다."] = { en = "No point/reward system in this place.", zh = "当前场所没有积分/奖励系统。", ja = "現在のプレイスにはポイント/報酬システムがありません。" },
+	["RewardsData 를 읽지 못했습니다."] = { en = "Could not read RewardsData.", zh = "无法读取 RewardsData。", ja = "RewardsData を読み込めませんでした。" },
+	["GetReward 리모트를 찾지 못했습니다."] = { en = "GetReward remote not found.", zh = "找不到 GetReward 远程事件。", ja = "GetReward リモートが見つかりませんでした。" },
+	["포인트 폴더가 아직 없습니다."] = { en = "Point folder does not exist yet.", zh = "积分文件夹尚不存在。", ja = "ポイントフォルダがまだありません。" },
+	["리워드 목록"] = { en = "Reward list", zh = "奖励列表", ja = "報酬リスト" },
+	["잔액"] = { en = "Balance", zh = "余额", ja = "残高" },
+	["포인트"] = { en = "points", zh = "积分", ja = "ポイント" },
+	["보유"] = { en = "Owned", zh = "已拥有", ja = "所持" },
+	["구매 가능"] = { en = "Affordable", zh = "可购买", ja = "購入可能" },
+	["잔액 부족"] = { en = "Insufficient balance", zh = "余额不足", ja = "残高不足" },
+	["리워드 구매 성공"] = { en = "Reward purchased", zh = "奖励购买成功", ja = "報酬を購入" },
+	["리워드 구매 거부"] = { en = "Reward purchase rejected", zh = "奖励购买被拒绝", ja = "報酬購入が拒否されました" },
+	["리워드 구매 오류"] = { en = "Reward purchase error", zh = "奖励购买出错", ja = "報酬購入エラー" },
+	["초 후 재시도"] = { en = "s — retry later", zh = "秒后重试", ja = "秒後に再試行" },
+	["히더 발견"] = { en = "Hider found", zh = "已发现躲藏者", ja = "ハイ�ー発見" },
+	["FindHider 거부"] = { en = "FindHider rejected", zh = "FindHider 被拒绝", ja = "FindHider が拒否されました" },
+	["FindHider 오류"] = { en = "FindHider error", zh = "FindHider 出错", ja = "FindHider エラー" },
+	["라운드 종료 — PlayAgain 리모트 없음"] = { en = "Round ended — PlayAgain remote missing", zh = "回合结束——缺少 PlayAgain 远程事件", ja = "ラウンド終了 — PlayAgain リモートがありません" },
+	["팀 점수 갱신"] = { en = "Team score updated", zh = "队伍分数已更新", ja = "チームスコア更新" },
+	["리워드 자동 구매 ON"] = { en = "Auto reward purchase ON", zh = "自动奖励购买开", ja = "報酬自動購入オン" },
+	["리워드 자동 구매 OFF"] = { en = "Auto reward purchase OFF", zh = "自动奖励购买关", ja = "報酬自動購入オフ" },
+	["자동화 워커 오류: "] = { en = "Automation worker error: ", zh = "自动化工作线程出错：", ja = "自動化ワーカーエラー: " },
+	["이동 불가"] = { en = "Cannot move", zh = "无法移动", ja = "移動不可" },
+	["실패 — "] = { en = "Failed — ", zh = "失败——", ja = "失敗 — " },
+	["· 제자리 복귀"] = { en = " · returned to spot", zh = "·已返回原位", ja = "·元の位置へ復帰" },
+	["발사 — power "] = { en = " launched — power ", zh = "已发射——力度 ", ja = "を発射 — 威力 " },
+	["거리 "] = { en = "distance ", zh = "距离 ", ja = "距離 " },
+	["대상 선택: "] = { en = "Target selected: ", zh = "已选择目标：", ja = "対象を選択: " },
+	["플레이어 "] = { en = "Players ", zh = "玩家 ", ja = "プレイヤー " },
+	["명 갱신"] = { en = " refreshed", zh = " 名已刷新", ja = " 名を更新" },
+	["미보유 스킨이 없습니다."] = { en = "No unowned skins.", zh = "没有未拥有的皮肤。", ja = "未所持スキンはありません。" },
+	["미보유 스킨 "] = { en = "Unowned skins ", zh = "未拥有的皮肤 ", ja = "未所持スキン " },
+	["개:"] = { en = ":", zh = "：", ja = "：" },
+	["로컬 플레이어"] = { en = "Local player", zh = "本地玩家", ja = "ローカルプレイヤー" },
+	["라운드 대기(스펙테이터) 상태 — 라운드가 시작되면 수집합니다."] = { en = "Spectator wait — collection starts when the round begins.", zh = "观战等待——回合开始后开始收集。", ja = "観戦待機 — ラウンド開始後に収集します。" },
+	["라운드 대기"] = { en = "Waiting for round", zh = "等待回合", ja = "ラウンド待機" },
+	["라운드가 끝났습니다 — 다음 라운드 시작을 기다립니다."] = { en = "Round ended — waiting for the next round.", zh = "回合结束——等待下一回合。", ja = "ラウンド終了 — 次ラウンド開始を待機中。" },
+	["라운드가 시작되지 않아 수집을 건너뜁니다."] = { en = "Round did not start — skipping collection.", zh = "回合未开始——跳过收集。", ja = "ラウンドが始まらなかったため収集をスキップします。" },
+	["다음 라운드가 시작되지 않아 남은 스킨 수집을 건너뜁니다."] = { en = "Next round did not start — skipping remaining skins.", zh = "下一回合未开始——跳过剩余皮肤收集。", ja = "次のラウンドが始まらなかったため残りスキンの収集をスキップします。" },
+	["캐릭터가 스폰되지 않아 수집을 건너뜁니다."] = { en = "Character did not spawn — skipping collection.", zh = "角色未出生——跳过收集。", ja = "キャラがスポーンしなかったため収集をスキップします。" },
+	["캐릭터가 돌아오지 않아 중단합니다."] = { en = "Character did not return — stopping.", zh = "角色未返回——停止。", ja = "キャラが戻らなかったため停止します。" },
+	["이 place 에는 UncollectedSkins 가 없습니다. 수집을 건너뜁니다."] = { en = "No UncollectedSkins in this place — skipping collection.", zh = "此场所没有 UncollectedSkins——跳过收集。", ja = "このプレイスには UncollectedSkins がありません — 収集をスキップします。" },
+	["FoundUncollectedSkin 리모트가 없습니다. 수집을 건너뜁니다."] = { en = "FoundUncollectedSkin remote missing — skipping collection.", zh = "缺少 FoundUncollectedSkin 远程事件——跳过收集。", ja = "FoundUncollectedSkin リモートがありません — 収集をスキップします。" },
+	["이 place 에는 수집할 스킨이 없습니다."] = { en = "No skins to collect in this place.", zh = "此场所没有可收集的皮肤。", ja = "このプレイスに収集するスキンはありません。" },
+	["이 place 의 스킨은 이미 전부 보유 중입니다."] = { en = "All skins in this place are already owned.", zh = "此场所的皮肤已全部拥有。", ja = "このプレイスのスキンはすべて所持済みです。" },
+	["LocalPlayer 가 없어 건너뜁니다."] = { en = "LocalPlayer missing — skipping.", zh = "本地玩家不存在——跳过。", ja = "LocalPlayer がいません — スキップします。" },
+	["내장 자동 수집 코드 컴파일 실패: "] = { en = "Embedded auto-collect compile failed: ", zh = "内嵌自动收集代码编译失败：", ja = "内蔵自動収集コードのコンパイル失敗: " },
+	["· queue_on_teleport 미지원"] = { en = " · queue_on_teleport unsupported", zh = " · 不支持 queue_on_teleport", ja = " · queue_on_teleport 非対応" },
+	["· 자동 수집 예약 실패"] = { en = " · auto-collect queue failed", zh = " · 自动收集排队失败", ja = " · 自動収集予約失敗" },
+	["· 도착 후 자동 수집 예약"] = { en = " · auto-collect queued on arrival", zh = " · 到达后自动收集已排队", ja = " · 到着後の自動収集を予約" },
+	["hideAndSeek \(자동\)"] = { en = "hideAndSeek (auto)", zh = "hideAndSeek（自动）", ja = "hideAndSeek（自動）" },
+	["Hide and Seek 자동 ON"] = { en = "Hide and Seek auto ON", zh = "Hide and Seek 自动开", ja = "Hide and Seek 自動オン" },
+	["Hide and Seek 자동 OFF"] = { en = "Hide and Seek auto OFF", zh = "Hide and Seek 自动关", ja = "Hide and Seek 自動オフ" },
+	["Juice Party 자동 ON"] = { en = "Juice Party auto ON", zh = "Juice Party 自动开", ja = "Juice Party 自動オン" },
+	["Juice Party 자동 OFF"] = { en = "Juice Party auto OFF", zh = "Juice Party 自动关", ja = "Juice Party 自動オフ" },
+	["현재 place"] = { en = "current place", zh = "当前场所", ja = "現在のプレイス" },
+	["모드 "] = { en = "Mode ", zh = "模式 ", ja = "モード " },
+	["잔액 "] = { en = "balance ", zh = "余额 ", ja = "残高 " },
+	["참여 "] = { en = "joined ", zh = "参与 ", ja = "参加 " },
+	["홈 텔레포트 방어: "] = { en = "Home teleport guard: ", zh = "Home 传送防护：", ja = "ホームテレポート防御: " },
+	["차단 "] = { en = "blocked ", zh = "拦截 ", ja = "ブロック " },
+	["회 · 재입장 큐: "] = { en = " times · rejoin queue: ", zh = " 次 · 重入队列：", ja = " 回 ・ 再入場キュー: " },
+	["상태: "] = { en = "Status: ", zh = "状态：", ja = "状態: " },
+	["대기"] = { en = "waiting", zh = "等待中", ja = "待機中" },
+	["없음"] = { en = "none", zh = "无", ja = "なし" },
+	["팀 "] = { en = "team ", zh = "队伍 ", ja = "チーム " },
+	["탐정 등장(AreDetectivesAwake) 대기"] = { en = "Waiting for detective reveal (AreDetectivesAwake)", zh = "等待侦探登场 (AreDetectivesAwake)", ja = "探偵登場 (AreDetectivesAwake) を待機中" },
+	["히더 역할 — 다음 라운드까지 대기"] = { en = "Hider role — waiting for next round", zh = "躲藏者——等待下一回合", ja = "ハイ�ー役 — 次ラウンドまで待機" },
+	["Configuration 없음"] = { en = "No Configuration", zh = "无 Configuration", ja = "Configuration がありません" },
+	["라운드 시작 대기"] = { en = "Waiting for round start", zh = "等待回合开始", ja = "ラウンド開始を待機中" },
+	["라운드 종료 — 다음 라운드 대기"] = { en = "Round ended — waiting for next round", zh = "回合结束——等待下一回合", ja = "ラウンド終了 — 次ラウンドを待機中" },
+	["라운드 종료 — 관전자 대기"] = { en = "Round ended — spectator waiting", zh = "回合结束——观战等待", ja = "ラウンド終了 — 観戦者待機" },
+	["관전 상태 — 다음 라운드 합류 대기"] = { en = "Spectating — waiting to join next round", zh = "观战中——等待加入下一回合", ja = "観戦中 — 次ラウンド合流を待機中" },
+	["적 추격 — PivotTo"] = { en = "Chasing enemy — PivotTo", zh = "追击敌人——PivotTo", ja = "敵を追跡 — PivotTo" },
+	["적 없음 — 대기"] = { en = "No enemy — waiting", zh = "没有敌人——等待", ja = "敵なし — 待機中" },
+	["사망/리스폰 대기"] = { en = "Waiting for respawn", zh = "等待重生", ja = "リスポーン待機中" },
+	["교전 — SendShot"] = { en = "Engaging — SendShot", zh = "交战——SendShot", ja = "交戦 — SendShot" },
+	["탐정 — 히더 탐색 중"] = { en = "Detective — searching for hiders", zh = "侦探——正在寻找躲藏者", ja = "探偵 — ハイ�ーを探索中" },
+	["찾을 히더 없음 — 대기"] = { en = "No hiders to find — waiting", zh = "没有可寻找的躲藏者——等待", ja = "見つけるハイ�ーなし — 待機中" },
+	["대상 "] = { en = "targets ", zh = "目标 ", ja = "対象 " },
+	["수집을 시작합니다."] = { en = " — starting collection.", zh = "——开始收集。", ja = " — 収集を開始します。" },
+	["획득"] = { en = "collected", zh = "已获得", ja = "獲得" },
+	["실패"] = { en = "failed", zh = "失败", ja = "失敗" },
+	["완료 — "] = { en = "Done — ", zh = "完成——", ja = "完了 — " },
+	["스킨 '%s' 장착 완료"] = { en = "Skin '%s' equipped", zh = "已装备皮肤 '%s'", ja = "スキン '%s' を装備完了" },
+	["서버가 '%s' 장착을 거부했습니다."] = { en = "Server rejected equipping '%s'.", zh = "服务器拒绝装备 '%s'。", ja = "サーバーが '%s' の装備を拒否しました。" },
+	["무게 "] = { en = "weight ", zh = "重量 ", ja = "重量 " },
+	["입장 조건을 만족하는 보유 스킨이 없습니다."] = { en = "No owned skin meets the entry requirement.", zh = "没有符合入场条件的已拥有皮肤。", ja = "入場条件を満たす所持スキンがありません。" },
+	["자동 장착 후에도 장착 스킨이 '%s' 가 아닙니다."] = { en = "Equipped skin is still not '%s' after auto-equip.", zh = "自动装备后装备的皮肤仍不是 '%s'。", ja = "自動装備後も装備スキンは '%s' ではありません。" },
+	["자동 장착"] = { en = "auto-equipped", zh = "已自动装备", ja = "自動装備" },
+	["서버 거부 (거리 "] = { en = "Server rejected (distance ", zh = "服务器拒绝（距离 ", ja = "サーバー拒否（距離 " },
+	["접근 실패 (거리 "] = { en = "Approach failed (distance ", zh = "接近失败（距离 ", ja = "接近失敗（距離 " },
+	["누적 "] = { en = "total ", zh = "累计 ", ja = "累計 " },
+	["회 · 잔액 "] = { en = " · balance ", zh = " · 余额 ", ja = "回 ・ 残高 " },
+	["오류 "] = { en = "error ", zh = "错误 ", ja = "エラー " },
+	["호출: "] = { en = "call: ", zh = "调用：", ja = "呼び出し: " },
+	["Hide and Seek: Configuration 없음"] = { en = "Hide and Seek: no Configuration", zh = "Hide and Seek：无 Configuration", ja = "Hide and Seek: Configuration がありません" },
+	["Hide and Seek: 라운드 종료 — 다음 라운드 자동 시작 대기"] = { en = "Hide and Seek: round ended — waiting for auto-start", zh = "Hide and Seek：回合结束——等待自动开始", ja = "Hide and Seek: ラウンド終了 — 自動開始を待機中" },
+	["Hide and Seek: 라운드 시작 대기"] = { en = "Hide and Seek: waiting for round start", zh = "Hide and Seek：等待回合开始", ja = "Hide and Seek: ラウンド開始を待機中" },
+	["Hide and Seek: 관전 상태 — 다음 라운드 합류 대기"] = { en = "Hide and Seek: spectating — waiting to join next round", zh = "Hide and Seek：观战中——等待加入下一回合", ja = "Hide and Seek: 観戦中 — 次ラウンド合流を待機中" },
+	["Hide and Seek: 탐정 등장(AreDetectivesAwake) 대기"] = { en = "Hide and Seek: waiting for detective reveal (AreDetectivesAwake)", zh = "Hide and Seek：等待侦探登场 (AreDetectivesAwake)", ja = "Hide and Seek: 探偵登場 (AreDetectivesAwake) を待機中" },
+	["Hide and Seek: 히더 역할 — 다음 라운드까지 대기"] = { en = "Hide and Seek: hider role — waiting for next round", zh = "Hide and Seek：躲藏者——等待下一回合", ja = "Hide and Seek: ハイ�ー役 — 次ラウンドまで待機" },
+	["Hide and Seek: 탐정 — 히더 탐색 중"] = { en = "Hide and Seek: detective — searching for hiders", zh = "Hide and Seek：侦探——正在寻找躲藏者", ja = "Hide and Seek: 探偵 — ハイ�ーを探索中" },
+	["Hide and Seek: 찾을 히더 없음 — 대기"] = { en = "Hide and Seek: no hiders to find — waiting", zh = "Hide and Seek：没有可寻找的躲藏者——等待", ja = "Hide and Seek: 見つけるハイ�ーなし — 待機中" },
+	["Juice Party: Configuration 없음"] = { en = "Juice Party: no Configuration", zh = "Juice Party：无 Configuration", ja = "Juice Party: Configuration がありません" },
+	["Juice Party: 라운드 종료 — 관전자 대기"] = { en = "Juice Party: round ended — spectator waiting", zh = "Juice Party：回合结束——观战等待", ja = "Juice Party: ラウンド終了 — 観戦者待機" },
+	["Juice Party: 라운드 종료 — 다음 라운드 대기"] = { en = "Juice Party: round ended — waiting for next round", zh = "Juice Party：回合结束——等待下一回合", ja = "Juice Party: ラウンド終了 — 次ラウンドを待機中" },
+	["Juice Party: 라운드 시작 대기"] = { en = "Juice Party: waiting for round start", zh = "Juice Party：等待回合开始", ja = "Juice Party: ラウンド開始を待機中" },
+	["Juice Party: 관전 상태 — 다음 라운드 합류 대기"] = { en = "Juice Party: spectating — waiting to join next round", zh = "Juice Party：观战中——等待加入下一回合", ja = "Juice Party: 観戦中 — 次ラウンド合流を待機中" },
+	["Juice Party: 사망/리스폰 대기"] = { en = "Juice Party: waiting for respawn", zh = "Juice Party：等待重生", ja = "Juice Party: リスポーン待機中" },
+	["Juice Party: 적 없음 — 대기"] = { en = "Juice Party: no enemy — waiting", zh = "Juice Party：没有敌人——等待", ja = "Juice Party: 敵なし — 待機中" },
+	["Juice Party: 적 추격 — PivotTo"] = { en = "Juice Party: chasing enemy — PivotTo", zh = "Juice Party：追击敌人——PivotTo", ja = "Juice Party: 敵を追跡 — PivotTo" },
+	["Juice Party: 교전 — SendShot"] = { en = "Juice Party: engaging — SendShot", zh = "Juice Party：交战——SendShot", ja = "Juice Party: 交戦 — SendShot" },
+	["현재 place에는 모드 시스템이 없습니다 (Hide and Seek / Juice Party place에서 동작)."] = { en = "No mode system in this place (works in Hide and Seek / Juice Party places).", zh = "当前场所没有模式系统（在 Hide and Seek / Juice Party 场所生效）。", ja = "現在のプレイスにはモードシステムがありません（Hide and Seek / Juice Party プレイスで動作）。" },
+	["자동: 리워드 "] = { en = "Auto: reward ", zh = "自动：奖励 ", ja = "自動: 報酬 " },
+	["홈 텔레포트 차단 — 자동화 유지 (누적 "] = { en = "Home teleport blocked — automation kept (total ", zh = "Home 传送已拦截——自动化保持中（累计 ", ja = "ホームテレポートをブロック — 自動化を維持（累計 " },
 }
 
+-- STRINGS keys are the Korean source strings; values hold en/zh/ja (+ ko for legacy).
+-- When CURRENT_LANG is en, Korean source text is mapped to English; for ko/zh/ja the
+-- matching translation (or English fallback via the ko entry) is used.
+local TRANSLATE_PARTS = {}
+for sourceText, entry in pairs(STRINGS) do
+	local translated = nil
+	if CURRENT_LANG == "en" then
+		translated = entry.en
+	elseif CURRENT_LANG == "ko" then
+		translated = sourceText
+	else
+		translated = entry[CURRENT_LANG] or entry.en
+	end
+	if translated and translated ~= "" and translated ~= sourceText then
+		table.insert(TRANSLATE_PARTS, { from = sourceText, to = translated })
+	end
+	if CURRENT_LANG ~= "en" and entry.en and entry.en ~= sourceText then
+		table.insert(TRANSLATE_PARTS, { from = entry.en, to = translated or entry.en })
+	end
+end
+table.sort(TRANSLATE_PARTS, function(a, b)
+	return #a.from > #b.from
+end)
+
 local function t(text)
-	if type(text) ~= "string" or CURRENT_LANG == "ko" then
+	if type(text) ~= "string" then
 		return text
 	end
-	local entry = STRINGS[text]
-	if entry and entry[CURRENT_LANG] then
-		return entry[CURRENT_LANG]
+	if CURRENT_LANG == "en" then
+		local entry = STRINGS[text]
+		if entry and entry.en then
+			return entry.en
+		end
+	elseif CURRENT_LANG == "ko" then
+		return text
+	else
+		local entry = STRINGS[text]
+		if entry and entry[CURRENT_LANG] then
+			return entry[CURRENT_LANG]
+		end
+		if entry and entry.en then
+			return entry.en
+		end
 	end
-	return text
+	local translated = text
+	for _, part in ipairs(TRANSLATE_PARTS) do
+		if translated:find(part.from, 1, true) then
+			translated = (translated:gsub(part.from:gsub("%%", "%%%%"), function()
+				return part.to
+			end))
+		end
+	end
+	return translated
 end
 
 -- Rayfield 기본 폰트(custom asset id)는 CJK 글리프가 없어 중국어/일본어가 깨진다(2026-12-24 실측).
@@ -1218,7 +1430,7 @@ end
 local function runCollect(opts)
 	opts = opts or {}
 	local log = opts.log or function(text)
-		print("[collect] " .. text)
+		print("[collect] " .. t(text))
 	end
 	local progress = opts.progress or function() end
 
@@ -1816,6 +2028,33 @@ if not compiledAutoCollect then
 	warn("내장 자동 수집 코드 컴파일 실패: " .. tostring(autoCollectCompileError))
 end
 
+local function autoCollectSourceForLanguage()
+	local lang = CURRENT_LANG
+	local title = nil
+	local entry = STRINGS["자동 수집"]
+	if entry then
+		if lang == "en" then
+			title = entry.en
+		elseif lang == "ko" then
+			title = "자동 수집"
+		else
+			title = entry[lang] or entry.en
+		end
+	end
+	title = title or "Auto Collect"
+	local source = AUTO_COLLECT_SOURCE
+	if title ~= "자동 수집" then
+		source = (source:gsub(
+			'local function notify%(text, duration%)(.-)end\n',
+			'local function notify(text, duration)\n\tpcall(function()\n\t\tStarterGui:SetCore("SendNotification", {\n\t\t\tTitle = "'
+				.. title
+				.. '",\n\t\t\tText = text,\n\t\t\tDuration = duration or 8,\n\t\t})\n\tend)\n\tprint("[staycation auto-collect] " .. text)\n',
+			1
+		))
+	end
+	return source
+end
+
 local function queueAutoForTeleport()
 	if not state.autoCollect then
 		return ""
@@ -1824,7 +2063,7 @@ local function queueAutoForTeleport()
 		return " · queue_on_teleport 미지원"
 	end
 	local ok = pcall(function()
-		queue_on_teleport(AUTO_COLLECT_SOURCE)
+		queue_on_teleport(autoCollectSourceForLanguage())
 	end)
 	if not ok then
 		return " · 자동 수집 예약 실패"
@@ -1854,7 +2093,7 @@ local flingLabelToName = {}
 local flingNameToLabel = {}
 
 local flingLog = function(text)
-	print("[fling] " .. text)
+	print("[fling] " .. t(text))
 end
 
 local function playerOptionLabel(player)
@@ -2211,7 +2450,7 @@ local noclipState = {
 }
 
 local moveLog = function(text)
-	print("[move] " .. text)
+	print("[move] " .. t(text))
 end
 
 local function getMovementHandler(character)
@@ -3114,11 +3353,11 @@ end
 -- 모드 자동화 — Hide and Seek / Juice Party (포인트 수집 · 리워드 자동 구매)
 -- ─────────────────────────────────────────────────────────────────────────────
 local function automationLog(text)
-	text = tostring(text)
+	text = t(tostring(text))
 	print("[auto] " .. text)
 	if autoConsole then
 		pcall(function()
-			autoConsole:Append(text)
+			autoConsole:Append(t(text))
 		end)
 	end
 end
@@ -3280,7 +3519,7 @@ end
 local waitDeadline = os.clock() + 45
 while not Players.LocalPlayer do
 	if os.clock() >= waitDeadline then
-		warn("[staycation-rejoin] LocalPlayer 대기 시간 초과")
+		warn("[staycation-rejoin] LocalPlayer wait timeout")
 		return
 	end
 	task.wait(0.05)
@@ -3295,27 +3534,27 @@ end
 genv.__StaycationRejoinHandled = true
 local okRead, src = pcall(readfile, %q)
 if not okRead or type(src) ~= "string" then
-	warn("[staycation-rejoin] readfile 실패: " .. tostring(src))
+	warn("[staycation-rejoin] readfile failed: " .. tostring(src))
 	return
 end
 local chunk, compileErr = loadstring(src, "@staycation-toolkit-rejoin")
 if not chunk then
-	warn("[staycation-rejoin] compile 실패: " .. tostring(compileErr))
+	warn("[staycation-rejoin] compile failed: " .. tostring(compileErr))
 	return
 end
 local okRun, runErr = pcall(chunk)
 if not okRun then
-	warn("[staycation-rejoin] 실행 실패: " .. tostring(runErr))
+	warn("[staycation-rejoin] run failed: " .. tostring(runErr))
 	return
 end
 local t = getgenv().__StaycationToolkitTest
 if t then
 	local okRestore, restoreErr = pcall(t.applyRestoredAutomation, %s)
 	if not okRestore then
-		warn("[staycation-rejoin] 복원 실패: " .. tostring(restoreErr))
+		warn("[staycation-rejoin] restore failed: " .. tostring(restoreErr))
 		return
 	end
-	print("[staycation-rejoin] 복원 완료 — place " .. tostring(game.PlaceId))
+	print("[staycation-rejoin] restored — place " .. tostring(game.PlaceId))
 end
 ]], TOOLKIT_REJOIN_FILE, flags)
 end
@@ -4064,7 +4303,7 @@ local function updateAutomationStatus(ctx)
 	if text ~= automationState.lastStatusText then
 		automationState.lastStatusText = text
 		pcall(function()
-			automationStatusLabel:Set(text)
+			automationStatusLabel:Set(t(text)) -- sink already translated
 		end)
 	end
 end
@@ -4156,11 +4395,9 @@ end
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- GUI (0xKun1 UI, embedded below; no remote load)
--- ─────────────────────────────────────────────────────────────────────────────
 local Rayfield
 for attempt = 1, 3 do
 	local okLoad, result = pcall(function()
-		-- 0xKun1 UI (embedded): no remote load; lib chunk returns the Rayfield table
 		return (function()
 -- 0xKun1 UI v1.0.0 — self-contained fork of Rayfield Gen2 v1.3.2 (9cfdd0aa)
 -- Based on Rayfield Gen2, Copyright (c) 2026 Corridon Capital
@@ -7685,7 +7922,8 @@ then O=o(O,3)end local T for U in q(O,'([^/]*)/?')do local V=U if U=='..'then V=
 FindFirstChild(V)if not W then local X=S.Parent if X then W=X:FindFirstChild(V)end end if W then S=W elseif U~=T and U~=
 'init'and U~='init.server'and U~='init.client'then ah('Virtual script path "'..O..'" not found',2)end end T=U end if S.
 ClassName~='ModuleScript'then ah(Q,2)elseif S==I then ah(R,2)end return G(S)end return J(d,O,...)end return L,M,N end
-for H,I in ai,y do s(G,I)end return G(F:GetChildren()[1])end)()
+for H,I in ai,y do s(G,I)end return G(F:GetChildren()[1])
+end)()
 	end)
 	if okLoad and type(result) == "table" then
 		Rayfield = result
@@ -7840,7 +8078,7 @@ local CollectConsole
 
 local function collectLog(text)
 	pcall(function()
-		CollectConsole:Append(text)
+		CollectConsole:Append(t(text))
 	end)
 end
 
@@ -7857,7 +8095,7 @@ local function startCollect()
 
 	task.spawn(function()
 		pcall(function()
-			CollectButton:Lock("수집 중...")
+			CollectButton:Lock(t("수집 중..."))
 		end)
 		pcall(function()
 			Progress:Set(0)
@@ -7934,7 +8172,7 @@ local FlingDropdown
 FlingConsole = nil
 flingLog = function(text)
 	pcall(function()
-		FlingConsole:Append(text)
+		FlingConsole:Append(t(text))
 	end)
 end
 
@@ -7971,7 +8209,7 @@ local function refreshPlayerList()
 		FlingDropdown:Refresh(labels)
 	end)
 	pcall(function()
-		FlingConsole:Append(string.format("플레이어 %d명 갱신", #labels))
+		FlingConsole:Append(t(string.format("플레이어 %d명 갱신", #labels)))
 		for index, label in ipairs(labels) do
 			FlingConsole:Append(string.format("  %d. %s", index, label))
 		end
@@ -7984,7 +8222,7 @@ FlingDropdown = FlingTab:CreateDropdown({
 	name = "대상 플레이어",
 	description = "디스플레이 이름 (@계정 닉네임) 순으로 표시됩니다.",
 	options = {},
-	placeholder = "플레이어 선택",
+	placeholder = t("플레이어 선택"),
 	callback = function(value)
 		local label = type(value) == "table" and value[1] or value
 		local rawName = flingLabelToName[label] or label
@@ -7994,7 +8232,7 @@ FlingDropdown = FlingTab:CreateDropdown({
 			local player = Players:FindFirstChild(rawName)
 			if player and player:IsA("Player") then
 				pcall(function()
-					FlingConsole:Append("대상 선택: " .. playerOptionLabel(player))
+					FlingConsole:Append(t("대상 선택: ") .. playerOptionLabel(player))
 				end)
 			end
 		end
@@ -8079,7 +8317,7 @@ FlingTab:CreateButton({
 
 		local ok, message = flingOnce(target)
 		pcall(function()
-			FlingConsole:Append((ok and "[발사] " or "[실패] ") .. message)
+			FlingConsole:Append(t((ok and "[발사] " or "[실패] ") .. message))
 		end)
 		Window:Notify({ title = ok and "발사" or "실패", content = message })
 	end,
@@ -8119,6 +8357,7 @@ local WalkSpeedToggle
 local JumpPowerSlider
 
 moveLog = function(text)
+	text = t(text)
 	print("[move] " .. text)
 	pcall(function()
 		MoveConsole:Append(text)
@@ -8308,7 +8547,7 @@ local TeleportConsole
 
 local function teleportLog(text)
 	pcall(function()
-		TeleportConsole:Append(text)
+		TeleportConsole:Append(t(text))
 	end)
 end
 
@@ -8561,14 +8800,15 @@ env.__StaycationToolkitTest = {
 }
 
 Window:Notify({
-	title = "비밀 정착소 통합 도구",
-	content = string.format("%s · 보유 %s종 — 준비 완료", currentPlaceLabel(), tostring(ownedCount)),
+	title = t("비밀 정착소 통합 도구"),
+	content = string.format("%s · %s%s%s — %s", currentPlaceLabel(), t("보유 "), tostring(ownedCount), t("종"), t("준비 완료")),
 })
 
 print(string.format(
-	"[staycation-toolkit] loaded — place %s (%s) · 홈 방어 %s",
+	"[staycation-toolkit] loaded — place %s (%s) · %s %s",
 	tostring(game.PlaceId),
 	currentPlaceLabel(),
-	homeGuard.installed and "설치" or "미설치"
+	t("홈 방어"),
+	homeGuard.installed and t("설치") or t("미설치")
 ))
 
