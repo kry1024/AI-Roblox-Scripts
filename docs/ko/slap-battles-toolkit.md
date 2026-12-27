@@ -4,9 +4,9 @@
 
 Slap Battles([🎄 크리스마스] 슬랩 배틀 👏)용 단일 파일 Luau 스크립트. 0xKun1 UI(오프라인 내장 Rayfield Gen2 포크), Real executor에서 라이브 검증. 개발자: 0xKun1
 
-- `slap-battles-toolkit.luau` — 4,005줄 / 944,315 B (v1.0.2)
+- `slap-battles-toolkit.luau` — 4,267줄 / 953,442 B (v1.0.3)
 - 대상 place: Slap Battles `6403373529` (placeVersion `6119`)
-- 안티치트: 클라이언트 DataModel 메타테이블 훅이나 주입된 프레임 리스너는 없음 — 네트워크 계층만 존재. `BACKEND.Lib.Network`가 모든 `_NETWORK` 리모트를 약 1초마다 랜덤 GUID로 회전시키고, 원래 이름으로 되돌리면 Boot와 `Player:Kick("Error Code 1337")`가 발생한다. `PlaySoundRemote` 미끼를 건드리면 즉시 강퇴(`Stop! No! Bad!`). `LegacyClient.Main` / `Antidream`이 WalkSpeed 20, JumpPower 50, Gravity 196.2를 리셋한다. 회피: 리모트를 이름으로 부르거나 발사하지 않고, Humanoid 값을 매 Heartbeat 다시 적용하고, Fly는 `HumanoidRootPart.CFrame`으로만 이동(BodyMover 인스턴스 없음).
+- 안티치트: 클라이언트 DataModel 메타테이블 훅이나 주입된 프레임 리스너는 없음 — 네트워크 계층만 존재. `BACKEND.Lib.Network`가 모든 `_NETWORK` 리모트를 약 1초마다 랜덤 GUID로 회전시키고, 원래 이름으로 되돌리면 Boot와 `Player:Kick("Error Code 1337")`가 발생한다. `PlaySoundRemote` 미끼를 건드리면 즉시 강퇴(`Stop! No! Bad!`). `LegacyClient.Main` / `Antidream`이 WalkSpeed 20, JumpPower 50, Gravity 196.2를 리셋한다. 회피: 리모트를 이름으로 부르거나 발사하지 않고, Humanoid 값을 매 Heartbeat 다시 적용하고, Fly는 `HumanoidRootPart.CFrame`으로만 이동(BodyMover 인스턴스 없음)하며, 보호 기능의 상태 복구는 캐릭터 로컬에서만 수행한다.
 
 ## 불러오기
 
@@ -21,14 +21,18 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 | Movement → Speed | Speed Override 토글 · Walk Speed 슬라이더 20–200 studs/s(기본 60). 매 Heartbeat WalkSpeed 재적용. |
 | Movement → Jump Power | Jump Power Override 토글 · Jump Power 슬라이더 50–250(기본 120, 간격 5). `UseJumpPower = true` 강제 후 매 Heartbeat JumpPower 재적용. |
 | Movement → Fly | Fly 토글 · Fly Speed 슬라이더 10–200 studs/s(기본 60). WASD는 카메라 기준 이동, Space 상승, Left Ctrl 하강. 비행 중 캐릭터가 화면 중앙을 유지하며 카메라 방향(좌우 + 위아래 피치)을 바라본다. |
+| Protection → Anti-Ragdoll | 기본 켜짐. `Ragdolled` 취소, `ignore_ragdolled` 설정, `PlatformStand` 해제, `AutoRotate`·`Running` 복구, R6 관절 재활성화, BallSocketConstraint 비활성화, 넉백 `LinearVelocity` / `AngularVelocity`와 `Attachment` 제거. |
+| Protection → Anti-Stun | 기본 켜짐. 느려진 `WalkSpeed` / `JumpPower`를 현재 목표치(기본 20 / 50)로 복구, `UseJumpPower` 강제, 구속 속성 해제, 캐릭터 파트 앵커 해제, `TemporaryStun` 제거. |
+| Protection → Anti-Death | 기본 켜짐. 체력이 0이 되는 즉시 `Health`를 `MaxHealth`로 복구(HealthChanged, Died, Heartbeat 복구). |
 
 ## 동작 원리
 
 ### 게임 구조
 
 - PlaceId `6403373529`, universe `2380077519`, placeVersion `6119`. 게임 이름: `[🎄 크리스마스] 슬랩 배틀 👏`(Slap Battles).
-- LocalPlayer 캐릭터는 R6. 측정된 기본값: `Humanoid.WalkSpeed = 20`, `Humanoid.JumpPower = 50`, `Humanoid.UseJumpPower = true`, `Humanoid.JumpHeight = 7.2`, `Workspace.Gravity = 196.2`.
-- 세 기능 모두 리모트가 필요 없다. 스크립트는 Humanoid와 HumanoidRootPart 속성만 읽고 쓴다.
+- LocalPlayer 캐릭터는 R6. 측정된 기본값: `Humanoid.WalkSpeed = 20`, `Humanoid.JumpPower = 50`, `Humanoid.UseJumpPower = true`, `Humanoid.JumpHeight = 7.2`, `Workspace.Gravity = 196.2`, `MaxHealth = 100`.
+- 어떤 기능도 리모트가 필요 없다. 스크립트는 Humanoid, HumanoidRootPart, 캐릭터 속성/인스턴스 상태만 읽고 쓴다.
+- 피격 판정은 공격자 클라이언트 측에서 이뤄진다. 글러브 도구 스크립트가 로컬에서 `GloveCommonClient.IsHitValid` / `TargetHasIFrames`를 검사하고 서버가 데미지·래그돌·스턴을 적용한다. 피격자 로컬 상태로는 그 검증이나 서버 결과를 바꿀 수 없으므로 "아예 안 맞게" 하는 것은 클라이언트에서 불가능하며, v1.0.3은 효과가 들어온 뒤 로컬 캐릭터 상태를 복구하는 방식이다.
 
 ### Speed와 Jump Power
 
@@ -50,14 +54,41 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 - 시선 방향 라이브 검증: 카메라를 매 프레임 강제로 움직인 상태(샘플 20개, 샘플당 평균 카메라 회전 10.97°)에서 `root.CFrame.LookVector`와 `camera.CFrame.LookVector`의 내적 평균 1.000000, 최소 1.000000, 최대 각도 차 0.028°. 이전 정적 확인: 카메라를 위쪽 +30° / 좌우 40°로 고정했을 때 `rootLook`은 `(-0.5567, 0.5000, -0.6634)` — 내적 1.000000, 피치/yaw 차 0.000°.
 - 네이티브 입력(`isrbxactive() = true`) 라이브 검증: Fly 60 studs/s 상태에서 W + Space를 1초간 누름 → `(-1281.29, 324.77, 1.30)`에서 `(-1230.79, 358.28, -4.59)`로 이동. 수평 50.83 studs, 수직 +33.51 studs. `lookDot = 1.000000`. Fly 중 `PlatformStand = true`, 해제 후 `false`, hp 100, 해제 후 WalkSpeed 20 / JumpPower 50. Fly 콜백 두 개가 모두 켜진 상태에서 `profile-frames`는 60 FPS(평균 16.67 ms, 최악 21.97 ms, 3초간 slow frame 0, 창 포커스 유지)를 기록했다.
 
+### Protection (v1.0.3)
+
+- `applyProtection()`은 Heartbeat 연결에서 `writeSpeed` / `writeJump` 확인 뒤 실행되며, 토글 세 개가 모두 꺼져 있으면 즉시 반환한다. 세 토글 모두 로드 시 켜진 상태로 시작한다. 리모트를 발사하지 않고 로컬 캐릭터 상태만 바꾼다.
+- 목표치: Anti-Stun은 `WalkSpeed` / `JumpPower`가 현재 목표치보다 낮을 때만 끌어올린다. 목표치는 Speed / Jump Override가 켜져 있으면 그 슬라이더 값, 아니면 기본값 20 / 50이다. 보호 기능이 더 강한 오버라이드 값을 낮추는 일은 없고, 오버라이드가 꺼져 있을 때는 같은 목표치가 게임이 건 감속도 되돌린다.
+- Anti-Ragdoll:
+  - 서버가 캐릭터의 `Ragdolled` `BoolValue`를 `true`로 만들면 `false`로 되돌린다.
+  - 로컬 속성 `ignore_ragdolled = true`를 설정한다. 처음 쓸 때 원래 값을 기록하고(보통 없음), 게임의 `Ragdoll` LocalScript(doc 884)는 이 속성이 참이면 `Ragdolled` 변화 시의 `PlatformStand` 반복 루프를 건너뛴다. 속성은 토글 해제, 캐릭터 변경, Cleanup 시 원래 값으로 복원된다.
+  - `Humanoid.AutoRotate = true`를 복구하고(비행 중에도), 비행 중이 아닐 때는 `PlatformStand = false`로 되돌리고 `Physics` 상태를 `ChangeState`로 `Running`으로 바꾼다.
+  - 비활성화된 R6 `Motor6D` 관절(`RootJoint`, `Neck`, `Right Shoulder`, `Left Shoulder`, `Right Hip`, `Left Hip`)을 다시 켜고, `BallSocketConstraints_Client` / `BallSocketConstraints_Server` 폴더 안의 `BallSocketConstraint`를 비활성화한다.
+  - `HumanoidRootPart`에 붙은 `LinearVelocity` / `AngularVelocity`를 제거한다(게임의 `KnockbackHandler.KnockbackPart` 클라이언트 경로가 HRP 아래에 `Attachment` + `LinearVelocity` + `AngularVelocity`를 만든다). 사용처가 없어진 HRP의 `Attachment` 인스턴스도 제거하고 `AssemblyLinearVelocity` / `AssemblyAngularVelocity`를 0으로 만든다.
+- Anti-Stun:
+  - 위와 같이 `WalkSpeed` / `JumpPower`를 끌어올리고 `UseJumpPower = true`를 강제한다.
+  - 관측된 구속 속성 16개가 `true`일 때 `false`로 되돌린다: `Stunned`, `Grabbed`, `grabbed`, `isgrabbed`, `KrakenGrabbed`, `RojoLocked`, `JailLock`, `rooted`, `petrified`, `cannot_move`, `InIce`, `InOven`, `InLawnmower`, `IsBubbled`, `isEgg`, `stabbed`.
+  - 캐릭터 안의 앵커된 `BasePart`를 앵커 해제하고 `TemporaryStun` 인스턴스(`Common.Functions.StunTarget`이 생성)를 제거한다.
+- Anti-Death:
+  - 현재 Humanoid의 `HealthChanged` 핸들러: Anti-Death가 켜져 있고 체력이 0 이하이면 핸들러 안에서 `Health = MaxHealth`(MaxHealth가 양수가 아니면 100)로 쓴다.
+  - `Died` 핸들러: 체력이 아직 0 이하이면 같은 복구를 먼저 시도하고, 체력이 여전히 0 이하일 때만 Fly를 중지한다.
+  - Heartbeat에서도 체력 0 이하 또는 NaN을 복구하고, `Health <= 0` 또는 상태 `Dead`이면 나머지 보호 작업을 건너뛴다.
+- Fly와의 상호작용: Fly 중에도 Anti-Ragdoll은 `Ragdolled` 취소, `AutoRotate`·관절·넉백 복구를 수행하지만 `PlatformStand`와 Humanoid 상태는 Fly에 맡긴다. Fly를 끄면 지상 상태로 정상 복귀한다.
+- 라이브 검증 모의 피격(placeVersion 6119): `Ragdolled = true`, `PlatformStand = true`, `AutoRotate = false`, `JumpPower = 0`, `WalkSpeed = 0`, HRP 앵커, 구속 속성 `Stunned` / `stabbed` / `cannot_move` / `rooted` / `petrified` = true, `TemporaryStun` IntValue, Motor6D 6개 전부 비활성화, `BallSocketConstraints_Client` 안의 `BallSocketConstraint`, HRP 아래 `Attachment` + `LinearVelocity` + `AngularVelocity`를 주입 → 0.25초 후: `Ragdolled = false`, `PlatformStand = false`, `AutoRotate = true`, `JumpPower = 50`, `WalkSpeed = 20`, HRP 앵커 해제, `TemporaryStun` 제거, Linear/AngularVelocity와 Attachment 제거, BallSocket 비활성화, 관절 6/6 활성화, 구속 속성 전부 false, 상태 `Running`, hp 100.
+- 라이브 검증 모의 치명타: `Health = 0` → `HealthChanged` 0 발생, 핸들러 안에서 체력 100 복구, `Died` 0회, 0.15초 후에도 같은 캐릭터 생존; `TakeDamage(999)` → 동일 결과(`Died` 0, 체력 100, 상태 `Running`, `PlatformStand = false`, WalkSpeed 20, JumpPower 50).
+- 라이브 검증 토글 / 오버라이드: Anti-Ragdoll 끄면 `ignore_ragdolled`가 `nil`로 복원, 켜면 `true`; Anti-Stun 끄면 `WalkSpeed 5`가 0.1초간 유지, 켜면 20 복구; Speed Override 60 → 0으로 강제해도 0.1초 내 60 복구, 끄면 20; Jump Override 120 → 0으로 강제해도 0.1초 내 120 복구, 끄면 50.
+- 라이브 검증 Fly 상호작용: Fly 중 `Ragdolled = true`, `JumpPower = 0`, `AutoRotate = false` 주입 → `Ragdolled = false`, `JumpPower = 50`, `AutoRotate = true`, `PlatformStand`는 `true` 유지, Fly 유지, 루트 위치 흔들림 0.01 studs; Space 0.5초 → +3.85 studs; Fly 끄기 → `PlatformStand = false`, `AutoRotate = true`, hp 100, WalkSpeed 20, JumpPower 50.
+- 라이브 검증 보호 ON 상태 네이티브 이동: W 0.65초 → 수평 12.87 studs 이동; Space 탭 → 7.27 studs 상승 후 착지; 상태 `Running`, hp 100, WalkSpeed 20, JumpPower 50.
+- 라이브 검증 성능: 보호 ON 60 FPS(4초간 평균 16.66 ms, slow frame 0) vs 보호 OFF 60 FPS(평균 16.67 ms, slow frame 0). 캐릭터 디센던트가 152개라 프레임당 스캔 비용은 무시할 수준이다.
+- 한계: Anti-Death는 클라이언트 측 `Health`만 복구하며 서버가 여전히 권위를 가진다 — 서버가 직접 죽이거나 `LoadCharacter`로 리스폰시키면 캐릭터가 교체될 수 있다. 검증 시점에 서버에 Error / Overkill 글러브를 낀 플레이어가 없어 실제 피격은 관측하지 못했다. 모의 주입 테스트는 로컬 상태 복구 경로를 검증한 것이지 서버의 킬 판정까지 검증한 것은 아니다.
+
 ### UI, 정리, API
 
-- 창: `Rayfield:CreateWindow({ name = "Slap Battles Toolkit", subtitle = "by 0xKun1", sidebarLayout = true })`에 `Movement` 탭 하나. 0xKun1 UI 라이브러리는 파일에 내장(오프라인, 원격 loadstring 없음). 창 생성 전에 `getgenv().KUN1_ANALYTICS = false`를 설정한다.
+- 창: `Rayfield:CreateWindow({ name = "Slap Battles Toolkit", subtitle = "by 0xKun1", sidebarLayout = true })`에 `Movement` 탭과 `Protection` 탭. 0xKun1 UI 라이브러리는 파일에 내장(오프라인, 원격 loadstring 없음). 창 생성 전에 `getgenv().KUN1_ANALYTICS = false`를 설정한다.
 - 중복 실행 가드: `getgenv().__SlapBattlesToolkit` — 이전 인스턴스가 있으면 먼저 그 `Cleanup()`을 실행한다.
-- `Cleanup()`은 Heartbeat / CharacterAdded / Died 연결을 끊고 Fly를 멈추며 WalkSpeed 20 / `UseJumpPower = true` / JumpPower 50으로 복원하고 `Window:Unload()`로 창을 내린 뒤 전역을 지운다. 라이브 검증: WalkSpeed 70 상태에서 Cleanup → 20, 전역 nil, `state.alive` false.
-- `getgenv().__SlapBattlesToolkit`: `Version`(`1.0.2`), `State`, `Cleanup`, `SetSpeedEnabled`, `SetWalkSpeed`, `SetJumpEnabled`, `SetJumpPower`, `SetFlyEnabled`, `SetFlySpeed`. API setter는 콜백을 발동하지 않고 해당 토글/슬라이더를 동기화한다(`Set(value, true)`).
-- `State` 필드: `alive`, `speedEnabled`, `speedValue`(60), `jumpEnabled`, `jumpValue`(120), `flyEnabled`, `flySpeed`(60), 내부용 `flyPrevPlatformStand`, `flyCFrame`.
-- 검증 메모: `check-script` 오류 0 / 경고 0, 리로드 이후 콘솔 문제 0건(로드 print 1줄뿐). 여러 번의 리스폰, 모드 토글, Fly 켜기/끄기, `Cleanup` → 재로드 사이클 동안 킥 없이 로드 상태를 유지했다.
+- `Cleanup()`은 Heartbeat / CharacterAdded / HealthChanged / Died 연결을 끊고, Fly를 멈추고, 원래 `ignore_ragdolled` 속성을 복원하고, WalkSpeed 20 / `UseJumpPower = true` / JumpPower 50으로 복원하고, 보호 상태 플래그를 모두 끄고, `Window:Unload()`로 창을 내린 뒤 전역을 지운다. 라이브 검증(v1.0.3): Speed 60 / Jump 120 켠 상태 → Cleanup 후 WalkSpeed 20, JumpPower 50, `UseJumpPower = true`, `ignore_ragdolled = nil`, 전역 nil, 상태 플래그 전부 false.
+- `getgenv().__SlapBattlesToolkit`: `Version`(`1.0.3`), `State`, `Cleanup`, `SetSpeedEnabled`, `SetWalkSpeed`, `SetJumpEnabled`, `SetJumpPower`, `SetFlyEnabled`, `SetFlySpeed`, `SetAntiRagdoll`, `SetAntiStun`, `SetAntiDeath`. API setter는 콜백을 발동하지 않고 해당 토글/슬라이더를 동기화한다(`Set(value, true)`).
+- `State` 필드: `alive`, `speedEnabled`, `speedValue`(60), `jumpEnabled`, `jumpValue`(120), `flyEnabled`, `flySpeed`(60), `antiRagdoll`(true), `antiStun`(true), `antiDeath`(true), 내부용 `flyPrevPlatformStand`, `flyCFrame`.
+- 검증 메모: `check-script` 오류 0 / 경고 0(내장 라이브러리가 `Rayfield` 전역 제공); 리로드 이후 콘솔 문제 0건(로드 print 1줄뿐); 모의 피격, 치명타, 토글, Fly, `Cleanup` → 재로드 사이클 동안 킥 없이 로드 상태를 유지했다.
 
 ## 요구사항
 

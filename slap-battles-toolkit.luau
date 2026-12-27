@@ -4,7 +4,7 @@
     Game: [🎄 크리스마스] 슬랩 배틀 👏 (Slap Battles)
     PlaceId: 6403373529
     PlaceVersion: 6119
-    Anticheat: No DataModel metamethod hooks or injected frame listeners (dump-anticheat-hooks, scanConnections). Network-layer only - BACKEND.Lib.Network renames every _NETWORK remote to a random GUID each ~1 s and restoring a canonical name fires Boot + Player:Kick("Error Code 1337"); PlaySoundRemote kicks immediately ("Stop! No! Bad!"). LegacyClient.Main and Antidream reset WalkSpeed 20 / JumpPower 50 / Gravity 196.2. Bypass: never name or fire remotes, re-apply Humanoid values every Heartbeat, and move Fly with HumanoidRootPart CFrame only.
+    Anticheat: No DataModel metamethod hooks or injected frame listeners (dump-anticheat-hooks, scanConnections). Network-layer only - BACKEND.Lib.Network renames every _NETWORK remote to a random GUID each ~1 s and restoring a canonical name fires Boot + Player:Kick("Error Code 1337"); PlaySoundRemote kicks immediately ("Stop! No! Bad!"). LegacyClient.Main and Antidream reset WalkSpeed 20 / JumpPower 50 / Gravity 196.2. Bypass: never name or fire remotes, re-apply Humanoid values every Heartbeat, move Fly with HumanoidRootPart CFrame only, and keep protection state-restoration purely local on the character.
     Executor: Real
     Last dumped: 2026-12-27
 ]]
@@ -3546,6 +3546,7 @@ env.KUN1_ANALYTICS = false
 local ENV_KEY = "__SlapBattlesToolkit"
 local DEFAULT_WALKSPEED = 20
 local DEFAULT_JUMPPOWER = 50
+local DEFAULT_HEALTH = 100
 local DEFAULT_FLY_SPEED = 60
 local SPEED_MIN, SPEED_MAX = 20, 200
 local JUMP_MIN, JUMP_MAX = 50, 250
@@ -3553,6 +3554,18 @@ local FLY_MIN, FLY_MAX = 10, 200
 local UP = Vector3.new(0, 1, 0)
 local FLY_BIND_NAME = "SlapBattlesToolkitFly"
 local FLY_FACE_BIND_NAME = "SlapBattlesToolkitFlyFace"
+local JOINT_NAMES = {
+    RootJoint = true,
+    Neck = true,
+    ["Right Shoulder"] = true,
+    ["Left Shoulder"] = true,
+    ["Right Hip"] = true,
+    ["Left Hip"] = true,
+}
+local STUN_ATTRIBUTES = {
+    "Stunned", "Grabbed", "grabbed", "isgrabbed", "KrakenGrabbed", "RojoLocked", "JailLock", "rooted",
+    "petrified", "cannot_move", "InIce", "InOven", "InLawnmower", "IsBubbled", "isEgg", "stabbed",
+}
 
 if type(env[ENV_KEY]) == "table" and type(env[ENV_KEY].Cleanup) == "function" then
     pcall(env[ENV_KEY].Cleanup)
@@ -3569,11 +3582,17 @@ local state = {
     flySpeed = DEFAULT_FLY_SPEED,
     flyPrevPlatformStand = nil,
     flyCFrame = nil,
+    antiRagdoll = true,
+    antiStun = true,
+    antiDeath = true,
 }
 
 local UI: { [string]: any } = {}
 local connections = {}
 local diedConnection = nil
+local healthConnection = nil
+local ragdollAttrTouched = false
+local ragdollAttrOriginal = nil
 local flyBound = false
 local currentCharacter = nil
 local currentHumanoid = nil
@@ -3799,11 +3818,184 @@ local function setFlyEnabled(enabled)
     return true
 end
 
+local function getMaxHealth(hum)
+    local maxHealth = hum.MaxHealth
+    if type(maxHealth) ~= "number" or maxHealth <= 0 or maxHealth ~= maxHealth then
+        return DEFAULT_HEALTH
+    end
+    return maxHealth
+end
+
+local function restoreRagdollAttribute()
+    if ragdollAttrTouched and currentCharacter then
+        local ch = currentCharacter
+        local original = ragdollAttrOriginal
+        pcall(function()
+            ch:SetAttribute("ignore_ragdolled", original)
+        end)
+    end
+    ragdollAttrTouched = false
+    ragdollAttrOriginal = nil
+end
+
+local function clearKnockbackAttachments(root, attachments)
+    for att in pairs(attachments) do
+        if att.Parent == root and att.Name == "Attachment" then
+            local used = false
+            for _, child in ipairs(root:GetChildren()) do
+                if child:IsA("Constraint") and (child.Attachment0 == att or child.Attachment1 == att) then
+                    used = true
+                    break
+                end
+            end
+            if not used then
+                att:Destroy()
+            end
+        end
+    end
+end
+
+local function applyProtection()
+    if not state.alive then return end
+    if not (state.antiRagdoll or state.antiStun or state.antiDeath) then return end
+    local ch = currentCharacter
+    local hum = currentHumanoid
+    local root = currentRoot
+    if not ch or not ch.Parent or not hum or not hum.Parent then return end
+    if state.antiDeath and (hum.Health <= 0 or hum.Health ~= hum.Health) then
+        pcall(function()
+            hum.Health = getMaxHealth(hum)
+        end)
+    end
+    if hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead then return end
+    local flying = state.flyEnabled
+    local targetSpeed = state.speedEnabled and state.speedValue or DEFAULT_WALKSPEED
+    local targetJump = state.jumpEnabled and state.jumpValue or DEFAULT_JUMPPOWER
+    if state.antiRagdoll then
+        local ragdolled = ch:FindFirstChild("Ragdolled")
+        if ragdolled and ragdolled:IsA("BoolValue") and ragdolled.Value then
+            ragdolled.Value = false
+        end
+        if ch:GetAttribute("ignore_ragdolled") ~= true then
+            if not ragdollAttrTouched then
+                ragdollAttrOriginal = ch:GetAttribute("ignore_ragdolled")
+            end
+            ragdollAttrTouched = true
+            ch:SetAttribute("ignore_ragdolled", true)
+        end
+        if not hum.AutoRotate then hum.AutoRotate = true end
+        if not flying then
+            if hum.PlatformStand then hum.PlatformStand = false end
+            if hum:GetState() == Enum.HumanoidStateType.Physics then
+                pcall(function()
+                    hum:ChangeState(Enum.HumanoidStateType.Running)
+                end)
+            end
+        end
+    end
+    if state.antiStun then
+        if hum.WalkSpeed < targetSpeed then
+            hum.WalkSpeed = targetSpeed
+        end
+        for _, attr in ipairs(STUN_ATTRIBUTES) do
+            if ch:GetAttribute(attr) == true then
+                ch:SetAttribute(attr, false)
+            end
+        end
+    end
+    if state.antiStun or state.antiRagdoll then
+        if hum.UseJumpPower ~= true then hum.UseJumpPower = true end
+        if hum.JumpPower < targetJump then hum.JumpPower = targetJump end
+    end
+    local removedAttachments = nil
+    local removedKnockback = false
+    for _, d in ipairs(ch:GetDescendants()) do
+        if state.antiStun and d:IsA("BasePart") and d.Anchored then
+            d.Anchored = false
+        end
+        if state.antiStun and d.Name == "TemporaryStun" then
+            d:Destroy()
+        end
+        if state.antiRagdoll then
+            if d:IsA("Motor6D") then
+                if JOINT_NAMES[d.Name] and not d.Enabled then
+                    d.Enabled = true
+                end
+            elseif d:IsA("BallSocketConstraint") then
+                local parent = d.Parent
+                if d.Enabled and parent and (parent.Name == "BallSocketConstraints_Client" or parent.Name == "BallSocketConstraints_Server") then
+                    d.Enabled = false
+                end
+            elseif root and d.Parent == root and (d:IsA("LinearVelocity") or d:IsA("AngularVelocity")) then
+                local att = d.Attachment0
+                if att then
+                    if not removedAttachments then removedAttachments = {} end
+                    removedAttachments[att] = true
+                end
+                d:Destroy()
+                removedKnockback = true
+            end
+        end
+    end
+    if removedKnockback and root and root.Parent then
+        if removedAttachments then
+            clearKnockbackAttachments(root, removedAttachments)
+        end
+        pcall(function()
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
+    end
+end
+
+local function setAntiRagdoll(enabled)
+    if not state.alive then return false end
+    enabled = enabled and true or false
+    if state.antiRagdoll == enabled then return true end
+    state.antiRagdoll = enabled
+    if enabled then
+        applyProtection()
+    else
+        restoreRagdollAttribute()
+    end
+    return true
+end
+
+local function setAntiStun(enabled)
+    if not state.alive then return false end
+    enabled = enabled and true or false
+    state.antiStun = enabled
+    if enabled then
+        applyProtection()
+    end
+    return true
+end
+
+local function setAntiDeath(enabled)
+    if not state.alive then return false end
+    enabled = enabled and true or false
+    state.antiDeath = enabled
+    if enabled then
+        local hum = currentHumanoid
+        if hum and hum.Parent and (hum.Health <= 0 or hum.Health ~= hum.Health) then
+            pcall(function()
+                hum.Health = getMaxHealth(hum)
+            end)
+        end
+    end
+    return true
+end
+
 local function bindCharacter(character)
     if diedConnection then
         diedConnection:Disconnect()
         diedConnection = nil
     end
+    if healthConnection then
+        healthConnection:Disconnect()
+        healthConnection = nil
+    end
+    restoreRagdollAttribute()
     if state.flyEnabled then
         stopFly(false)
         syncToggle(UI.flyToggle, false)
@@ -3818,8 +4010,21 @@ local function bindCharacter(character)
         if not state.alive or currentCharacter ~= character then return end
         if hum and hum:IsA("Humanoid") then
             currentHumanoid = hum
+            healthConnection = hum.HealthChanged:Connect(function(health)
+                if not state.alive or currentHumanoid ~= hum then return end
+                if state.antiDeath and health <= 0 then
+                    pcall(function()
+                        hum.Health = getMaxHealth(hum)
+                    end)
+                end
+            end)
             diedConnection = hum.Died:Connect(function()
-                if currentHumanoid == hum and state.flyEnabled then
+                if state.alive and currentHumanoid == hum and state.antiDeath and hum.Health <= 0 then
+                    pcall(function()
+                        hum.Health = getMaxHealth(hum)
+                    end)
+                end
+                if currentHumanoid == hum and state.flyEnabled and hum.Health <= 0 then
                     stopFly(false)
                     syncToggle(UI.flyToggle, false)
                 end
@@ -3839,6 +4044,7 @@ local function cleanup()
     if not state.alive then return end
     state.alive = false
     stopFly(true)
+    restoreRagdollAttribute()
     for _, conn in ipairs(connections) do
         pcall(function()
             conn:Disconnect()
@@ -3851,6 +4057,12 @@ local function cleanup()
         end)
         diedConnection = nil
     end
+    if healthConnection then
+        pcall(function()
+            healthConnection:Disconnect()
+        end)
+        healthConnection = nil
+    end
     local hum = currentHumanoid
     if hum and hum.Parent and hum.Health > 0 then
         pcall(function()
@@ -3862,6 +4074,9 @@ local function cleanup()
     state.speedEnabled = false
     state.jumpEnabled = false
     state.flyEnabled = false
+    state.antiRagdoll = false
+    state.antiStun = false
+    state.antiDeath = false
     if Window then
         pcall(function()
             Window:Unload()
@@ -3956,8 +4171,39 @@ movementTab:CreateText({
     text = "W / A / S / D - camera-relative movement | Space - up | Left Ctrl - down | Character faces the camera",
 })
 
+local protectionTab = Window:CreateTab({ name = "Protection" })
+protectionTab:CreateSection({ name = "Defense" })
+UI.antiRagdollToggle = protectionTab:CreateToggle({
+    name = "Anti-Ragdoll",
+    description = "Cancels ragdoll, knockback, and broken joint state every frame.",
+    value = state.antiRagdoll,
+    callback = function(value)
+        setAntiRagdoll(value)
+    end,
+})
+UI.antiStunToggle = protectionTab:CreateToggle({
+    name = "Anti-Stun",
+    description = "Restores slowed WalkSpeed / JumpPower, unanchors parts, and clears stun states.",
+    value = state.antiStun,
+    callback = function(value)
+        setAntiStun(value)
+    end,
+})
+UI.antiDeathToggle = protectionTab:CreateToggle({
+    name = "Anti-Death",
+    description = "Restores Health to max as soon as a lethal hit drops it to 0.",
+    value = state.antiDeath,
+    callback = function(value)
+        setAntiDeath(value)
+    end,
+})
+protectionTab:CreateText({
+    name = "Note",
+    text = "Client-side recovery only. No remotes are fired. Server-authoritative kills may still force a respawn.",
+})
+
 api = {
-    Version = "1.0.2",
+    Version = "1.0.3",
     State = state,
     Cleanup = cleanup,
     SetSpeedEnabled = function(enabled)
@@ -3990,16 +4236,32 @@ api = {
         syncSlider(UI.flySlider, v)
         return v
     end,
+    SetAntiRagdoll = function(enabled)
+        local ok = setAntiRagdoll(enabled)
+        syncToggle(UI.antiRagdollToggle, state.antiRagdoll)
+        return ok
+    end,
+    SetAntiStun = function(enabled)
+        local ok = setAntiStun(enabled)
+        syncToggle(UI.antiStunToggle, state.antiStun)
+        return ok
+    end,
+    SetAntiDeath = function(enabled)
+        local ok = setAntiDeath(enabled)
+        syncToggle(UI.antiDeathToggle, state.antiDeath)
+        return ok
+    end,
 }
 
 env[ENV_KEY] = api
 
 connections[#connections + 1] = RunService.Heartbeat:Connect(function()
     if not state.alive then return end
+    applyProtection()
     if state.speedEnabled then writeSpeed(currentHumanoid, false) end
     if state.jumpEnabled then writeJump(currentHumanoid, false) end
 end)
 connections[#connections + 1] = LocalPlayer.CharacterAdded:Connect(bindCharacter)
 bindCharacter(LocalPlayer.Character)
 
-print("[Slap Battles Toolkit] loaded - Movement tab ready")
+print("[Slap Battles Toolkit] loaded - Movement and Protection tabs ready")
