@@ -3713,19 +3713,21 @@ local function flyStep(deltaTime)
     end
     local camera = Workspace.CurrentCamera
     if not camera then return end
+    local cameraCFrame = camera.CFrame
     local direction = Vector3.zero
-    local look = camera.CFrame.LookVector
-    local right = camera.CFrame.RightVector
+    local look = cameraCFrame.LookVector
+    local right = cameraCFrame.RightVector
     if UserInputService:IsKeyDown(Enum.KeyCode.W) then direction += look end
     if UserInputService:IsKeyDown(Enum.KeyCode.S) then direction -= look end
     if UserInputService:IsKeyDown(Enum.KeyCode.D) then direction += right end
     if UserInputService:IsKeyDown(Enum.KeyCode.A) then direction -= right end
     if UserInputService:IsKeyDown(Enum.KeyCode.Space) then direction += UP end
     if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then direction -= UP end
-    local cf = state.flyCFrame or root.CFrame
+    local position = (state.flyCFrame or root.CFrame).Position
     if direction.Magnitude > 0 then
-        cf = cf + direction.Unit * (state.flySpeed * math.min(deltaTime, 0.1))
+        position += direction.Unit * (state.flySpeed * math.min(deltaTime, 0.1))
     end
+    local cf = CFrame.new(position) * cameraCFrame.Rotation
     state.flyCFrame = cf
     root.CFrame = cf
     root.AssemblyLinearVelocity = Vector3.zero
@@ -3890,7 +3892,7 @@ UI.jumpSlider = movementTab:CreateSlider({
 movementTab:CreateSection({ name = "Fly" })
 UI.flyToggle = movementTab:CreateToggle({
     name = "Fly",
-    description = "WASD moves relative to the camera, Space up, Left Ctrl down.",
+    description = "WASD moves relative to the camera, Space up, Left Ctrl down. Faces the camera direction.",
     value = false,
     callback = function(value)
         if value then
@@ -3917,11 +3919,11 @@ UI.flySlider = movementTab:CreateSlider({
 })
 movementTab:CreateText({
     name = "Controls",
-    text = "W / A / S / D - camera-relative movement | Space - up | Left Ctrl - down",
+    text = "W / A / S / D - camera-relative movement | Space - up | Left Ctrl - down | Character faces the camera",
 })
 
 api = {
-    Version = "1.0.0",
+    Version = "1.0.1",
     State = state,
     Cleanup = cleanup,
     SetSpeedEnabled = function(enabled)
