@@ -11,6 +11,7 @@ AI 가 작성한 로블록스 스크립트를 모아 두는 허브. 게임 하�
 | [`staycation-toolkit.luau`](../../staycation-toolkit.luau) | Secret Staycation (비밀 정착소) | 0xKun1 UI 통합 툴킷 — 스킨 수집 · 플레이어 · 이동 · 텔레포트 · 모드 자동화 · 재입장 복원 | [한국어](staycation-toolkit.md) · [English](../staycation-toolkit.md) |
 | [`drive-cars-down-a-hill-autofarm.luau`](../../drive-cars-down-a-hill-autofarm.luau) | 🐮🚗 Drive Cars Down A Hill! | 체크포인트 텔레포트 자동 코인 파밍(CP2~CP6 → 같은 서버 재입장 반복) · 싼 미보유 차량 자동 구매 · 재입장 복원 | [한국어](drive-cars-down-a-hill-autofarm.md) · [English](../drive-cars-down-a-hill-autofarm.md) |
 | [`universal-script.luau`](../../universal-script.luau) | Universal (모든 게임) | 0xKun1 UI 통합 올인원 툴킷 — 플레이어 ESP · 카메라 + 사일런트 에임봇 · 이동 속도 / 점프 / 무한 점프 / 플라이 / 노클립 · 텔레포트(플레이어, 커서, 텔레포트 워크, 클립보드) · 안티 AFK · 재입장 / 서버 호핑 | [한국어](universal-script.md) · [English](../universal-script.md) |
+| [`tower-of-hell-toolkit.luau`](../../tower-of-hell-toolkit.luau) | Tower of Hell (지옥의 타워) | 0xKun1 UI 툴킷 — 섹션/피니시 텔레포트 · 이동 속도 / 점프 / 무한 점프 · Kick 차단 우회 · 킬브릭 면역 | [한국어](tower-of-hell-toolkit.md) · [English](../tower-of-hell-toolkit.md) |
 
 ## 불러오기
 
