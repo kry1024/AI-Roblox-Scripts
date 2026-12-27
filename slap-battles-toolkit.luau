@@ -3585,12 +3585,14 @@ local state = {
     antiRagdoll = true,
     antiStun = true,
     antiDeath = true,
+    knockbackBlocks = 0,
 }
 
 local UI: { [string]: any } = {}
 local connections = {}
 local diedConnection = nil
 local healthConnection = nil
+local descendantConnection = nil
 local ragdollAttrTouched = false
 local ragdollAttrOriginal = nil
 local flyBound = false
@@ -3838,20 +3840,143 @@ local function restoreRagdollAttribute()
     ragdollAttrOriginal = nil
 end
 
-local function clearKnockbackAttachments(root, attachments)
-    for att in pairs(attachments) do
-        if att.Parent == root and att.Name == "Attachment" then
-            local used = false
-            for _, child in ipairs(root:GetChildren()) do
-                if child:IsA("Constraint") and (child.Attachment0 == att or child.Attachment1 == att) then
-                    used = true
-                    break
-                end
-            end
-            if not used then
-                att:Destroy()
-            end
+local function neutralizeForce(inst)
+    local changed = false
+    if inst:IsA("BodyVelocity") then
+        if inst.Velocity ~= Vector3.zero then
+            inst.Velocity = Vector3.zero
+            changed = true
         end
+        if inst.MaxForce ~= Vector3.zero then
+            inst.MaxForce = Vector3.zero
+            changed = true
+        end
+    elseif inst:IsA("BodyAngularVelocity") then
+        if inst.AngularVelocity ~= Vector3.zero then
+            inst.AngularVelocity = Vector3.zero
+            changed = true
+        end
+        if inst.MaxTorque ~= Vector3.zero then
+            inst.MaxTorque = Vector3.zero
+            changed = true
+        end
+    elseif inst:IsA("LinearVelocity") then
+        if inst.Enabled then
+            inst.Enabled = false
+            changed = true
+        end
+        if inst.VectorVelocity ~= Vector3.zero then
+            inst.VectorVelocity = Vector3.zero
+            changed = true
+        end
+        if inst.MaxForce ~= 0 then
+            inst.MaxForce = 0
+            changed = true
+        end
+    elseif inst:IsA("AngularVelocity") then
+        if inst.Enabled then
+            inst.Enabled = false
+            changed = true
+        end
+        if inst.AngularVelocity ~= Vector3.zero then
+            inst.AngularVelocity = Vector3.zero
+            changed = true
+        end
+        if inst.MaxTorque ~= 0 then
+            inst.MaxTorque = 0
+            changed = true
+        end
+    elseif inst:IsA("VectorForce") then
+        if inst.Enabled then
+            inst.Enabled = false
+            changed = true
+        end
+        if inst.Force ~= Vector3.zero then
+            inst.Force = Vector3.zero
+            changed = true
+        end
+    elseif inst:IsA("Torque") then
+        if inst.Enabled then
+            inst.Enabled = false
+            changed = true
+        end
+        if inst.Torque ~= Vector3.zero then
+            inst.Torque = Vector3.zero
+            changed = true
+        end
+    elseif inst:IsA("BodyForce") then
+        if inst.Force ~= Vector3.zero then
+            inst.Force = Vector3.zero
+            changed = true
+        end
+    elseif inst:IsA("BodyThrust") then
+        if inst.Force ~= Vector3.zero then
+            inst.Force = Vector3.zero
+            changed = true
+        end
+    elseif inst:IsA("BodyGyro") then
+        if inst.MaxTorque ~= Vector3.zero then
+            inst.MaxTorque = Vector3.zero
+            changed = true
+        end
+    elseif inst:IsA("BodyPosition") then
+        if inst.MaxForce ~= Vector3.zero then
+            inst.MaxForce = Vector3.zero
+            changed = true
+        end
+    elseif inst:IsA("AlignPosition") or inst:IsA("AlignOrientation") or inst:IsA("LineForce") then
+        if inst.Enabled then
+            inst.Enabled = false
+            changed = true
+        end
+    end
+    return changed
+end
+
+local function resetMassless(ch)
+    if not ch or not ch.Parent then return end
+    for _, d in ipairs(ch:GetDescendants()) do
+        if d:IsA("BasePart") and d.Massless then
+            d.Massless = false
+        end
+    end
+end
+
+local function resetKnockbackMotion(root, ch)
+    if root and root.Parent then
+        pcall(function()
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
+    end
+    resetMassless(ch)
+end
+
+local function clampExternalVelocity(root, hum)
+    if not root or not root.Parent or not hum or hum.SeatPart then return false end
+    local ok, vel = pcall(function()
+        return root.AssemblyLinearVelocity
+    end)
+    if not ok or typeof(vel) ~= "Vector3" then return false end
+    local maxHorizontal = (state.speedEnabled and state.speedValue or DEFAULT_WALKSPEED) + 20
+    local maxUp = (state.jumpEnabled and state.jumpValue or DEFAULT_JUMPPOWER) + 20
+    local horizontal = Vector3.new(vel.X, 0, vel.Z).Magnitude
+    if horizontal > maxHorizontal or vel.Y > maxUp then
+        pcall(function()
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
+        state.knockbackBlocks += 1
+        return true
+    end
+    return false
+end
+
+local function onDescendantAdded(inst)
+    if not state.alive or not state.antiRagdoll then return end
+    if not (inst:IsA("BodyMover") or inst:IsA("Constraint")) then return end
+    if neutralizeForce(inst) then
+        resetKnockbackMotion(currentRoot, currentCharacter)
     end
 end
 
@@ -3871,10 +3996,12 @@ local function applyProtection()
     local flying = state.flyEnabled
     local targetSpeed = state.speedEnabled and state.speedValue or DEFAULT_WALKSPEED
     local targetJump = state.jumpEnabled and state.jumpValue or DEFAULT_JUMPPOWER
+    local cancelledRagdoll = false
     if state.antiRagdoll then
         local ragdolled = ch:FindFirstChild("Ragdolled")
         if ragdolled and ragdolled:IsA("BoolValue") and ragdolled.Value then
             ragdolled.Value = false
+            cancelledRagdoll = true
         end
         if ch:GetAttribute("ignore_ragdolled") ~= true then
             if not ragdollAttrTouched then
@@ -3907,8 +4034,7 @@ local function applyProtection()
         if hum.UseJumpPower ~= true then hum.UseJumpPower = true end
         if hum.JumpPower < targetJump then hum.JumpPower = targetJump end
     end
-    local removedAttachments = nil
-    local removedKnockback = false
+    local neutralizedKnockback = false
     for _, d in ipairs(ch:GetDescendants()) do
         if state.antiStun and d:IsA("BasePart") and d.Anchored then
             d.Anchored = false
@@ -3926,25 +4052,18 @@ local function applyProtection()
                 if d.Enabled and parent and (parent.Name == "BallSocketConstraints_Client" or parent.Name == "BallSocketConstraints_Server") then
                     d.Enabled = false
                 end
-            elseif root and d.Parent == root and (d:IsA("LinearVelocity") or d:IsA("AngularVelocity")) then
-                local att = d.Attachment0
-                if att then
-                    if not removedAttachments then removedAttachments = {} end
-                    removedAttachments[att] = true
+            elseif d:IsA("BodyMover") or d:IsA("Constraint") then
+                if neutralizeForce(d) then
+                    neutralizedKnockback = true
                 end
-                d:Destroy()
-                removedKnockback = true
             end
         end
     end
-    if removedKnockback and root and root.Parent then
-        if removedAttachments then
-            clearKnockbackAttachments(root, removedAttachments)
-        end
-        pcall(function()
-            root.AssemblyLinearVelocity = Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-        end)
+    if (neutralizedKnockback or cancelledRagdoll) and root and root.Parent then
+        resetKnockbackMotion(root, ch)
+    end
+    if state.antiRagdoll and not flying and hum:GetState() ~= Enum.HumanoidStateType.Seated then
+        clampExternalVelocity(root, hum)
     end
 end
 
@@ -3995,6 +4114,10 @@ local function bindCharacter(character)
         healthConnection:Disconnect()
         healthConnection = nil
     end
+    if descendantConnection then
+        descendantConnection:Disconnect()
+        descendantConnection = nil
+    end
     restoreRagdollAttribute()
     if state.flyEnabled then
         stopFly(false)
@@ -4004,6 +4127,7 @@ local function bindCharacter(character)
     currentHumanoid = nil
     currentRoot = nil
     if not character then return end
+    descendantConnection = character.DescendantAdded:Connect(onDescendantAdded)
     task.spawn(function()
         local hum = character:WaitForChild("Humanoid", 10)
         local root = character:WaitForChild("HumanoidRootPart", 10)
@@ -4062,6 +4186,12 @@ local function cleanup()
             healthConnection:Disconnect()
         end)
         healthConnection = nil
+    end
+    if descendantConnection then
+        pcall(function()
+            descendantConnection:Disconnect()
+        end)
+        descendantConnection = nil
     end
     local hum = currentHumanoid
     if hum and hum.Parent and hum.Health > 0 then
@@ -4175,7 +4305,7 @@ local protectionTab = Window:CreateTab({ name = "Protection" })
 protectionTab:CreateSection({ name = "Defense" })
 UI.antiRagdollToggle = protectionTab:CreateToggle({
     name = "Anti-Ragdoll",
-    description = "Cancels ragdoll, knockback, and broken joint state every frame.",
+    description = "Cancels ragdoll, knockback forces, and direct launch velocity.",
     value = state.antiRagdoll,
     callback = function(value)
         setAntiRagdoll(value)
@@ -4203,7 +4333,7 @@ protectionTab:CreateText({
 })
 
 api = {
-    Version = "1.0.3",
+    Version = "1.0.4",
     State = state,
     Cleanup = cleanup,
     SetSpeedEnabled = function(enabled)
