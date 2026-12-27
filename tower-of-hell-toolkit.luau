@@ -4,7 +4,7 @@
     Game: Tower of Hell
     PlaceId: 1962086868
     PlaceVersion: 2467
-    Anticheat: Server-side moderation only - Remotes.Moderation.kickUser -> PlayerScripts.LocalScript kick() -> LocalPlayer:Kick(); dump-anticheat-hooks found no client hooks or position checks. Bypassed with hookfunction on the kick closure and a __namecall block on Kick.
+    Anticheat: Server-side moderation - Remotes.Moderation.kickUser -> PlayerScripts.LocalScript kick() -> LocalPlayer:Kick(); dump-anticheat-hooks found no DataModel metatable hooks or injected frame listeners. Guard hooks the kick closure with hookfunction and blocks Kick namecalls (client-side only; a server-issued kick cannot be undone). Server-owned data.localban cannot be cleared from the client and turned true after teleport use (skipped-section jump and ordered run). With localban=true the ordered run (highestSection 1->8, Finish entered from outside) fired playerWonEvent in 3.74 s and paid +100 coins / +100 XP at round end.
     Executor: Real
     Last dumped: 2026-12-27
 ]]
@@ -17,6 +17,8 @@ local LocalPlayer = Players.LocalPlayer
 local env = getgenv()
 local DEFAULT_SPEED = 16
 local DEFAULT_JUMP = 50
+local INFINITE_JUMP_INTERVAL = 0.06
+local FINISH_CONFIRM_TIMEOUT = 10.0
 
 if env.__TowerOfHellToolkit and type(env.__TowerOfHellToolkit.Cleanup) == "function" then
     pcall(env.__TowerOfHellToolkit.Cleanup)
@@ -29,6 +31,8 @@ local state = {
     infiniteJump = false,
     killbrickImmunity = true,
     alive = true,
+    finishing = false,
+    finishWinCreatedAt = nil,
 }
 
 local Guard = {
@@ -75,6 +79,65 @@ local function getSectionIndex(section)
         return tonumber(i.Value)
     end
     return nil
+end
+
+local function getSectionCount()
+    local sections = getSections()
+    if not sections then return 0 end
+    local count = 0
+    for _, s in ipairs(sections:GetChildren()) do
+        local index = getSectionIndex(s)
+        if index and index > count then count = index end
+    end
+    return count
+end
+
+local function getFinishSection()
+    local sections = getSections()
+    if not sections then return nil end
+    local named = sections:FindFirstChild("finish")
+    if named then return named end
+    local best, bestIndex = nil, -1
+    for _, s in ipairs(sections:GetChildren()) do
+        local index = getSectionIndex(s)
+        if index and index > bestIndex then
+            best = s
+            bestIndex = index
+        end
+    end
+    return best
+end
+
+local function getFinishIndex()
+    local finishSection = getFinishSection()
+    if not finishSection then return nil end
+    return getSectionIndex(finishSection) or getSectionCount()
+end
+
+local function getPlayerData()
+    local dataFolder = ReplicatedStorage:FindFirstChild("data")
+    if not dataFolder then return nil end
+    return dataFolder:FindFirstChild(tostring(LocalPlayer.UserId))
+end
+
+local function getTowerCreatedAt()
+    local tower = getTower()
+    if not tower then return nil end
+    return tower:GetAttribute("CreatedAt")
+end
+
+local function waitForHighestSection(target, timeout)
+    local dataFolder = getPlayerData()
+    local hsValue = dataFolder and dataFolder:FindFirstChild("highestSection")
+    if not hsValue then return false end
+    local started = os.clock()
+    while os.clock() - started < timeout do
+        local value = tonumber(hsValue.Value)
+        if value and value >= target then return true end
+        task.wait(0.05)
+    end
+    local value = tonumber(hsValue.Value)
+    return value ~= nil and value >= target
 end
 
 local function findKickClosure()
@@ -459,9 +522,8 @@ local function findFinishFallbackSpot(finishSection)
 end
 
 local function findFinishSpot()
-    local sections = getSections()
     local tower = getTower()
-    local finishSection = sections and sections:FindFirstChild("finish")
+    local finishSection = getFinishSection()
     if not finishSection then return nil end
     local glow = finishSection:FindFirstChild("FinishGlow", true)
     local zones = tower and tower:FindFirstChild("finishes")
@@ -533,11 +595,34 @@ local function teleportToSpot(spot, approachSpot)
     return true
 end
 
-local function teleportToFinish()
+local function enterFinishZone()
     local spot, zone, glow = findFinishSpot()
     if not spot then return false, "no finish trigger found" end
     local approach = zone and glow and findFinishApproach(spot, zone, glow) or nil
-    return teleportToSpot(spot, approach)
+    local okPlace, msgPlace = teleportToSpot(approach or spot)
+    if not okPlace then return false, msgPlace end
+    if not approach then return true end
+    task.wait(0.5)
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not char or not hum or hum.Health <= 0 or not root then
+        return false, "character lost before entering finish"
+    end
+    local from = root.Position
+    local target = spot + Vector3.new(0, 3.2, 0)
+    for step = 1, 10 do
+        char:PivotTo(CFrame.new(from:Lerp(target, step / 10)))
+        task.wait(0.03)
+    end
+    local placement = char:FindFirstChild("HumanoidRootPart")
+    if placement then
+        pcall(function()
+            placement.AssemblyLinearVelocity = Vector3.zero
+            placement.AssemblyAngularVelocity = Vector3.zero
+        end)
+    end
+    return true
 end
 
 local function resolveSectionByIndex(index)
@@ -549,6 +634,150 @@ local function resolveSectionByIndex(index)
     return nil
 end
 
+local function isFinishIndex(index)
+    local finishIndex = getFinishIndex()
+    return finishIndex ~= nil and index == finishIndex
+end
+
+local function runToFinish(stageCallback)
+    if state.finishing then return false, "finish run already in progress" end
+    local tower = getTower()
+    local finishSection = getFinishSection()
+    local dataFolder = getPlayerData()
+    local hsValue = dataFolder and dataFolder:FindFirstChild("highestSection")
+    if not (tower and finishSection and dataFolder and hsValue) then
+        return false, "tower or player data not found"
+    end
+    local finishIndex = getSectionIndex(finishSection) or getSectionCount()
+    if finishIndex < 2 then return false, "unexpected tower layout" end
+    local runCreatedAt = tower:GetAttribute("CreatedAt")
+    if state.finishWinCreatedAt == runCreatedAt then
+        return false, "finish already confirmed this round"
+    end
+    state.finishing = true
+    local wonByLocal = false
+    local winConnection = nil
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local gameRemotes = remotes and remotes:FindFirstChild("Game")
+    local wonEvent = gameRemotes and gameRemotes:FindFirstChild("playerWonEvent")
+    if wonEvent and wonEvent:IsA("RemoteEvent") then
+        winConnection = wonEvent.OnClientEvent:Connect(function(arg)
+            if arg == LocalPlayer
+                or arg == LocalPlayer.Name
+                or tostring(arg) == tostring(LocalPlayer.UserId) then
+                wonByLocal = true
+            end
+        end)
+    end
+    local function stage(text)
+        warnLog(text)
+        if stageCallback then pcall(stageCallback, text) end
+    end
+    local function sameRound()
+        return getTowerCreatedAt() == runCreatedAt and getFinishIndex() == finishIndex
+    end
+    local function currentCoins()
+        local folder = getPlayerData()
+        local value = folder and folder:FindFirstChild("coins")
+        return value and tonumber(value.Value) or nil
+    end
+    local function currentWinner()
+        local gameValues = ReplicatedStorage:FindFirstChild("GameValues")
+        local value = gameValues and gameValues:FindFirstChild("lastWinner")
+        return value and tostring(value.Value) or ""
+    end
+    local ok, done, message = pcall(function()
+        local hs = tonumber(hsValue.Value) or 0
+        if hs < 1 then
+            stage("Lobby 1/" .. finishIndex)
+            local okLobby, msgLobby = teleportToSpot(findSpawnSpot())
+            if not okLobby then return false, msgLobby end
+            if not waitForHighestSection(1, 8.0) then
+                return false, "progress not confirmed at lobby"
+            end
+            task.wait(0.15)
+            hs = tonumber(hsValue.Value) or 0
+        end
+        for index = math.max(2, hs + 1), finishIndex - 1 do
+            if not sameRound() then return false, "round changed - run stopped" end
+            local section = resolveSectionByIndex(index)
+            if not section then return false, "section " .. index .. " not found" end
+            stage(string.format("Section %d/%d: %s", index, finishIndex, section.Name))
+            local spot = findSectionSpot(section)
+            if not spot then return false, "no safe platform in section " .. index end
+            local okStep, msgStep = teleportToSpot(spot)
+            if not okStep then return false, msgStep end
+            if not waitForHighestSection(index, 4.0) then
+                return false, "progress not confirmed at section " .. index
+            end
+            task.wait(0.15)
+        end
+        if not sameRound() then return false, "round changed - run stopped" end
+        stage("Finish section " .. finishIndex .. "/" .. finishIndex)
+        local finishSpot = findSectionSpot(finishSection)
+        if not finishSpot then return false, "no safe platform in finish section" end
+        local okFinish, msgFinish = teleportToSpot(finishSpot)
+        if not okFinish then return false, msgFinish end
+        if not waitForHighestSection(finishIndex, 4.0) then
+            return false, "progress not confirmed at finish section"
+        end
+        task.wait(0.15)
+        if not sameRound() then return false, "round changed - run stopped" end
+        stage("Entering Finish zone")
+        local coinsBefore = currentCoins()
+        local okEnter, msgEnter = enterFinishZone()
+        if not okEnter then return false, msgEnter end
+        local enteredAt = os.clock()
+        local confirmed = false
+        local confirmSource = ""
+        local roundChanged = false
+        while os.clock() - enteredAt < FINISH_CONFIRM_TIMEOUT do
+            if wonByLocal then
+                confirmed = true
+                confirmSource = "playerWonEvent"
+                break
+            end
+            local nowCoins = currentCoins()
+            local winner = currentWinner()
+            if (coinsBefore and nowCoins and nowCoins > coinsBefore)
+                or winner == LocalPlayer.Name
+                or winner == tostring(LocalPlayer.UserId) then
+                confirmed = true
+                confirmSource = "coins/winner"
+                break
+            end
+            if getTowerCreatedAt() ~= runCreatedAt then
+                roundChanged = true
+                local finalCoins = currentCoins()
+                winner = currentWinner()
+                if (coinsBefore and finalCoins and finalCoins > coinsBefore)
+                    or winner == LocalPlayer.Name
+                    or winner == tostring(LocalPlayer.UserId) then
+                    confirmed = true
+                    confirmSource = "next round"
+                end
+                break
+            end
+            task.wait(0.05)
+        end
+        if confirmed then
+            state.finishWinCreatedAt = runCreatedAt
+            if confirmSource == "playerWonEvent" then
+                return true, "Finish confirmed - win event received (coins credited at round end)"
+            end
+            return true, "Finish confirmed - reward credited (" .. confirmSource .. ")"
+        end
+        if roundChanged then
+            return false, "round ended before reward confirmation"
+        end
+        return false, "finish zone entered - win not confirmed"
+    end)
+    if winConnection then winConnection:Disconnect() end
+    state.finishing = false
+    if not ok then return false, tostring(done) end
+    return done, message
+end
+
 local function teleportToIndex(index)
     index = tonumber(index)
     if not index then return false, "invalid section" end
@@ -557,8 +786,8 @@ local function teleportToIndex(index)
     end
     local section = resolveSectionByIndex(index)
     if not section then return false, "section not in this tower" end
-    if index == 8 or section.Name == "finish" then
-        return teleportToFinish()
+    if isFinishIndex(index) then
+        return runToFinish()
     end
     local spot = findSectionSpot(section)
     if not spot then return false, "no platform found in section" end
@@ -572,20 +801,25 @@ local function buildSectionOptions()
     if sections then
         local entries = {}
         for _, s in ipairs(sections:GetChildren()) do
+            local finish = isFinishIndex(getSectionIndex(s) or -1) or s.Name == "finish"
             local index = getSectionIndex(s)
-            if index and index >= 2 and index <= 7 then
-                entries[#entries + 1] = { index = index, name = s.Name }
+            if not index and finish then index = getSectionCount() end
+            if index and index >= 2 then
+                entries[#entries + 1] = { index = index, name = s.Name, finish = finish }
             end
         end
         table.sort(entries, function(a, b) return a.index < b.index end)
         for _, entry in ipairs(entries) do
-            local label = string.format("%d. %s", entry.index, entry.name)
+            local label
+            if entry.finish then
+                label = string.format("%d. Finish (Exit)", entry.index)
+            else
+                label = string.format("%d. %s", entry.index, entry.name)
+            end
             labels[#labels + 1] = label
             byLabel[label] = entry.index
         end
     end
-    labels[#labels + 1] = "Finish (Exit)"
-    byLabel["Finish (Exit)"] = 8
     return labels, byLabel
 end
 
@@ -608,11 +842,18 @@ local function refreshSectionOptions(notify)
     local labels, byLabel = buildSectionOptions()
     sectionLabels = labels
     sectionIndexByLabel = byLabel
+    local matchedLabel = nil
     for label, index in pairs(byLabel) do
         if index == selectedSectionIndex then
-            selectedSectionLabel = label
+            matchedLabel = label
             break
         end
+    end
+    if matchedLabel then
+        selectedSectionLabel = matchedLabel
+    else
+        selectedSectionIndex = 1
+        selectedSectionLabel = labels[1]
     end
     if UI.sectionDropdown then
         pcall(function() UI.sectionDropdown:Refresh(labels) end)
@@ -624,7 +865,7 @@ local function refreshSectionOptions(notify)
         local desc = {}
         for _, label in ipairs(labels) do
             local index = byLabel[label]
-            if index and index >= 2 and index <= 7 then
+            if index and index >= 2 then
                 desc[#desc + 1] = label
             end
         end
@@ -4200,7 +4441,7 @@ UI.jumpSlider = movementTab:CreateSlider({
 })
 UI.infiniteJumpToggle = movementTab:CreateToggle({
     name = "Infinite Jump",
-    description = "Keeps jumping automatically while enabled.",
+    description = "Fires Humanoid ChangeState(Jumping) every 0.06 s while enabled.",
     value = false,
     callback = function(value)
         setInfiniteJump(value)
@@ -4229,7 +4470,7 @@ UI.guardText = protectionTab:CreateText({
 })
 protectionTab:CreateText({
     name = "How it works",
-    text = "Hooks the LocalScript kick closure used by Remotes.Moderation.kickUser and blocks Player:Kick namecalls from game scripts. Installed automatically on load.",
+    text = "Hooks the LocalScript kick closure used by Remotes.Moderation.kickUser and blocks Player:Kick namecalls from game scripts. Client-side only - a kick issued by the server directly cannot be undone. Installed automatically on load.",
 })
 protectionTab:CreateButton({
     name = "Reinstall Bypass",
@@ -4251,6 +4492,7 @@ UI.killbrickToggle = protectionTab:CreateToggle({
     end,
 })
 
+local startFinishRun
 local teleportTab = Window:CreateTab({ name = "Teleport" })
 teleportTab:CreateSection({ name = "Sections" })
 sectionLabels, sectionIndexByLabel = buildSectionOptions()
@@ -4270,7 +4512,7 @@ UI.sectionDropdown = teleportTab:CreateDropdown({
 })
 teleportTab:CreateButton({
     name = "Teleport to Selected Section",
-    description = "Moves the character onto the lowest safe platform of the chosen section.",
+    description = "Teleports to the lowest safe platform of the chosen section; Finish runs the full ordered finish flow.",
     callback = function()
         local index = selectedSectionIndex
         local label = selectedSectionLabel
@@ -4278,16 +4520,19 @@ teleportTab:CreateButton({
             Window:Notify({ title = "Teleport", content = "Select a section first" })
             return
         end
+        if isFinishIndex(index) then
+            startFinishRun()
+            return
+        end
         local ok, message = teleportToIndex(index)
         Window:Notify({ title = "Teleport", content = ok and ("Teleported to " .. tostring(label or index)) or tostring(message) })
     end,
 })
 teleportTab:CreateButton({
-    name = "Teleport to Finish (Exit)",
-    description = "Steps outside the Finish trigger, then enters it to register a win.",
+    name = "Run to Finish (Full Coins)",
+    description = "Steps the remaining sections in order, confirms highestSection, enters Finish from outside and confirms playerWonEvent. Coins are credited when the round ends.",
     callback = function()
-        local ok, message = teleportToIndex(8)
-        Window:Notify({ title = "Teleport", content = ok and "Teleported to finish" or tostring(message) })
+        startFinishRun()
     end,
 })
 teleportTab:CreateButton({
@@ -4306,20 +4551,68 @@ teleportTab:CreateButton({
     end,
 })
 UI.towerText = teleportTab:CreateText({ name = "Current tower", text = "Current tower: ..." })
+UI.progressText = teleportTab:CreateText({ name = "Server progress", text = "Server progress: ..." })
+UI.finishStatus = teleportTab:CreateText({ name = "Finish run", text = "Finish run: idle" })
 refreshSectionOptions(false)
+
+local function updateProgressText()
+    if not UI.progressText then return end
+    local dataFolder = getPlayerData()
+    local hsValue = dataFolder and dataFolder:FindFirstChild("highestSection")
+    local coinsValue = dataFolder and dataFolder:FindFirstChild("coins")
+    local banValue = dataFolder and dataFolder:FindFirstChild("localban")
+    local finishIndex = getFinishIndex()
+    local text = string.format(
+        "Server progress: highestSection %s / %s | coins %s | localban %s",
+        tostring(hsValue and hsValue.Value or "?"),
+        tostring(finishIndex or "?"),
+        tostring(coinsValue and coinsValue.Value or "?"),
+        tostring(banValue and banValue.Value or "?")
+    )
+    pcall(function() UI.progressText:Set(text) end)
+end
+
+local function setFinishStatus(text)
+    if UI.finishStatus then
+        pcall(function() UI.finishStatus:Set(text) end)
+    end
+end
+
+startFinishRun = function()
+    if state.finishing then
+        Window:Notify({ title = "Finish", content = "A finish run is already in progress" })
+        return false
+    end
+    task.spawn(function()
+        local ok, message = runToFinish(function(stageText)
+            setFinishStatus("Finish run: " .. tostring(stageText))
+        end)
+        local finalText = ok and tostring(message) or ("stopped - " .. tostring(message))
+        setFinishStatus("Finish run: " .. finalText)
+        updateProgressText()
+        Window:Notify({ title = "Finish", content = finalText })
+    end)
+    return true
+end
+
+updateProgressText()
 local lastTowerSignature = computeTowerSignature()
 
 local lastTowerCheck = 0
+local lastInfiniteJump = 0
 local function onHeartbeat()
     if not state.alive then return end
     applyMovement()
-    if state.infiniteJump then
+    local now = os.clock()
+    if state.infiniteJump and now - lastInfiniteJump >= INFINITE_JUMP_INTERVAL then
         local hum = getHumanoid()
         if hum and hum.Health > 0 then
-            hum.Jump = true
+            lastInfiniteJump = now
+            pcall(function()
+                hum:ChangeState(Enum.HumanoidStateType.Jumping)
+            end)
         end
     end
-    local now = os.clock()
     if now - lastTowerCheck >= 1.5 then
         lastTowerCheck = now
         local signature = computeTowerSignature()
@@ -4327,6 +4620,7 @@ local function onHeartbeat()
             lastTowerSignature = signature
             refreshSectionOptions(false)
         end
+        updateProgressText()
     end
 end
 connections[#connections + 1] = RunService.Heartbeat:Connect(onHeartbeat)
@@ -4344,6 +4638,8 @@ end)
 local function cleanup()
     if not state.alive then return end
     state.alive = false
+    state.finishing = false
+    state.finishWinCreatedAt = nil
     for _, conn in ipairs(connections) do
         pcall(function() conn:Disconnect() end)
     end
@@ -4389,10 +4685,14 @@ local function cleanup()
 end
 
 env.__TowerOfHellToolkit = {
-    Version = "1.0.0",
+    Version = "2.1.0",
     Cleanup = cleanup,
     Status = function()
         local hum = getHumanoid()
+        local dataFolder = getPlayerData()
+        local hsValue = dataFolder and dataFolder:FindFirstChild("highestSection")
+        local coinsValue = dataFolder and dataFolder:FindFirstChild("coins")
+        local banValue = dataFolder and dataFolder:FindFirstChild("localban")
         return {
             kickClosureHooked = Guard.kickClosureHooked,
             namecallBlocked = Guard.namecallBlocked,
@@ -4404,6 +4704,12 @@ env.__TowerOfHellToolkit = {
             speedSetting = state.walkSpeed,
             jumpSetting = state.jumpPower,
             selectedSectionIndex = selectedSectionIndex,
+            finishIndex = getFinishIndex(),
+            finishing = state.finishing,
+            finishWinRound = state.finishWinCreatedAt,
+            highestSection = hsValue and hsValue.Value or nil,
+            coins = coinsValue and coinsValue.Value or nil,
+            localban = banValue and banValue.Value or nil,
         }
     end,
     SetWalkSpeed = setWalkSpeed,
@@ -4411,7 +4717,8 @@ env.__TowerOfHellToolkit = {
     SetInfiniteJump = setInfiniteJump,
     SetKillbrickImmunity = setKillbrickImmunity,
     TeleportToIndex = teleportToIndex,
-    TeleportToFinish = teleportToFinish,
+    TeleportToFinish = runToFinish,
+    EnterFinishZone = enterFinishZone,
     TeleportToSpawn = function() return teleportToIndex(1) end,
     FindSectionSpot = function(name)
         local sections = getSections()
@@ -4426,4 +4733,4 @@ env.__TowerOfHellToolkit = {
 }
 
 warnLog("loaded - " .. guardStatusText())
-Window:Notify({ title = "Tower of Hell Toolkit", content = "Loaded - anticheat bypass active" })
+Window:Notify({ title = "Tower of Hell Toolkit", content = "Loaded - kick guard active (client-side)" })
