@@ -23,6 +23,8 @@ local INFINITE_JUMP_INTERVAL = 0.06
 local FINISH_CONFIRM_TIMEOUT = 10.0
 local AUTOFARM_STEP_DELAY = 0.2
 local AUTOFARM_POLL_INTERVAL = 0.25
+local AUTOFARM_SETTLE_TIME = 2.5
+local AUTOFARM_READY_TIMEOUT = 20.0
 local AUTOFARM_UI_INTERVAL = 0.5
 local AUTOFARM_ROUND_GRACE = 60.0
 local AUTOFARM_DEFAULT_ROUND_TIMEOUT = 600.0
@@ -4780,7 +4782,8 @@ stopAutofarm = function(reason)
 end
 
 local function waitForAutofarmReady(timeout)
-    local deadline = os.clock() + (timeout or 15.0)
+    local deadline = os.clock() + (timeout or AUTOFARM_READY_TIMEOUT)
+    local settledChar, settledAt = nil, nil
     while os.clock() < deadline do
         if autofarmStopped() then return false, "stopped" end
         local tower = getTower()
@@ -4793,7 +4796,15 @@ local function waitForAutofarmReady(timeout)
         local root = char and char:FindFirstChild("HumanoidRootPart")
         if tower and finishIndex and finishIndex >= 2 and createdAt ~= nil
             and coins ~= nil and hs ~= nil and char and hum and hum.Health > 0 and root and root.Parent then
-            return true
+            if settledChar ~= char then
+                settledChar = char
+                settledAt = os.clock()
+                setAutofarmPhase("waiting_character", "waiting for character to stabilize")
+            elseif os.clock() - settledAt >= AUTOFARM_SETTLE_TIME then
+                return true
+            end
+        else
+            settledChar, settledAt = nil, nil
         end
         task.wait(AUTOFARM_POLL_INTERVAL)
     end
@@ -4889,7 +4900,7 @@ local function buildAutofarmBootstrap()
         "    task.wait(2)",
         "end",
         "if not toolkit then return end",
-        "task.wait(1)",
+        "task.wait(4)",
         "toolkit = getgenv().__TowerOfHellToolkit",
         "if toolkit and toolkit.StartAutofarm then toolkit.StartAutofarm() end",
     }, "\n")
@@ -4939,7 +4950,7 @@ local function runAutofarmLoop()
     end
     while state.alive and af.enabled do
         af.hopping = false
-        local ready, readyErr = waitForAutofarmReady(15.0)
+        local ready, readyErr = waitForAutofarmReady(AUTOFARM_READY_TIMEOUT)
         if not ready then
             if autofarmStopped() then break end
             if not fail(readyErr) then return end
@@ -4951,6 +4962,7 @@ local function runAutofarmLoop()
                 if not fail("tower state incomplete") then return end
             else
                 setAutofarmPhase("climbing", string.format("climbing sections 2..%d", finishIndex))
+                local charBefore = LocalPlayer.Character
                 local climbOk, climbA, climbB = climbToFinishSection(function(stageText)
                     if af.enabled then
                         af.phase = "climbing"
@@ -4962,7 +4974,11 @@ local function runAutofarmLoop()
                     if autofarmStopped() then break end
                     local climbErr = tostring(climbA or "climb failed")
                     if climbErr == "stopped" then break end
-                    if string.find(climbErr, "round changed", 1, true) then
+                    if LocalPlayer.Character ~= charBefore or string.find(climbErr, "character", 1, true) then
+                        failures = 0
+                        setAutofarmPhase("waiting_character", "character changed during climb - waiting for stable character")
+                        task.wait(0.5)
+                    elseif string.find(climbErr, "round changed", 1, true) then
                         failures = 0
                         setAutofarmPhase("waiting_round", "round changed - waiting for next round")
                         task.wait(0.5)
@@ -5183,7 +5199,7 @@ local function cleanup()
 end
 
 env.__TowerOfHellToolkit = {
-    Version = "2.2.0",
+    Version = "2.2.1",
     Cleanup = cleanup,
     Status = function()
         local hum = getHumanoid()
