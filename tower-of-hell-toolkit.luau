@@ -1,10 +1,10 @@
 --[[
     Tower of Hell Toolkit
     Developer: 0xKun1
-    Game: Tower of Hell
-    PlaceId: 1962086868
-    PlaceVersion: 2467
-    Anticheat: Server-side moderation - Remotes.Moderation.kickUser -> PlayerScripts.LocalScript kick() -> LocalPlayer:Kick(); dump-anticheat-hooks found no DataModel metatable hooks or injected frame listeners. Guard hooks the kick closure with hookfunction and blocks Kick namecalls (client-side only; a server-issued kick cannot be undone). Server-owned data.localban cannot be cleared from the client and turned true after teleport use (skipped-section jump and ordered run). With localban=true the ordered run (highestSection 1->8, Finish entered from outside) fired playerWonEvent in 3.74 s and paid +100 coins / +100 XP at round end.
+    Game: Tower of Hell / Pro Tower of Hell
+    PlaceId: 1962086868 / 3582763398
+    PlaceVersion: 2467 / 952
+    Anticheat: Server-side moderation - Remotes.Moderation.kickUser -> PlayerScripts.LocalScript kick() -> LocalPlayer:Kick(); dump-anticheat-hooks found no DataModel metatable hooks or injected frame listeners. Guard hooks the kick closure with hookfunction and blocks Kick namecalls (client-side only; a server-issued kick cannot be undone). Server-owned data.localban cannot be cleared from the client and turned true after teleport use; with localban=true the ordered Finish run (highestSection 1->finish) fired playerWonEvent and paid the full max reward at round end, and Moderation.getBans() returned []. Autofarm climbs sections 2..finish in order and stops on the finish section safe platform without entering the Finish zone, then waits for the round-end coin payout; server hop uses TeleportService plus queue_on_teleport.
     Executor: Real
     Last dumped: 2026-12-27
 ]]
@@ -12,6 +12,8 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local CollectionService = game:GetService("CollectionService")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
 
 local LocalPlayer = Players.LocalPlayer
 local env = getgenv()
@@ -19,6 +21,16 @@ local DEFAULT_SPEED = 16
 local DEFAULT_JUMP = 50
 local INFINITE_JUMP_INTERVAL = 0.06
 local FINISH_CONFIRM_TIMEOUT = 10.0
+local AUTOFARM_STEP_DELAY = 0.2
+local AUTOFARM_POLL_INTERVAL = 0.25
+local AUTOFARM_UI_INTERVAL = 0.5
+local AUTOFARM_ROUND_GRACE = 60.0
+local AUTOFARM_DEFAULT_ROUND_TIMEOUT = 600.0
+local AUTOFARM_PAYOUT_WAIT = 15.0
+local AUTOFARM_TELEPORT_WAIT = 10.0
+local AUTOFARM_RETRY_DELAY = 1.0
+local AUTOFARM_MAX_FAILURES = 3
+local AUTOFARM_BOOTSTRAP_URL = "https://raw.githubusercontent.com/kry1024/AI-Roblox-Scripts/main/tower-of-hell-toolkit.luau"
 
 if env.__TowerOfHellToolkit and type(env.__TowerOfHellToolkit.Cleanup) == "function" then
     pcall(env.__TowerOfHellToolkit.Cleanup)
@@ -33,6 +45,23 @@ local state = {
     alive = true,
     finishing = false,
     finishWinCreatedAt = nil,
+    autofarm = {
+        enabled = false,
+        running = false,
+        autoHop = true,
+        hopping = false,
+        phase = "idle",
+        message = "idle",
+        thread = nil,
+        roundCreatedAt = nil,
+        finishIndex = nil,
+        roundsCompleted = 0,
+        coinsEarned = 0,
+        lastPayout = 0,
+        hops = 0,
+        lastError = nil,
+        lastHopJobId = nil,
+    },
 }
 
 local Guard = {
@@ -639,8 +668,75 @@ local function isFinishIndex(index)
     return finishIndex ~= nil and index == finishIndex
 end
 
+local function climbToFinishSection(stageCallback, shouldStop, stepDelay)
+    local tower = getTower()
+    local finishSection = getFinishSection()
+    local dataFolder = getPlayerData()
+    local hsValue = dataFolder and dataFolder:FindFirstChild("highestSection")
+    if not (tower and finishSection and dataFolder and hsValue) then
+        return false, "tower or player data not found"
+    end
+    local finishIndex = getSectionIndex(finishSection) or getSectionCount()
+    if finishIndex < 2 then return false, "unexpected tower layout" end
+    local runCreatedAt = tower:GetAttribute("CreatedAt")
+    local delay = stepDelay or 0.15
+    local function stage(text)
+        if stageCallback then pcall(stageCallback, text) end
+    end
+    local function sameRound()
+        return getTowerCreatedAt() == runCreatedAt and getFinishIndex() == finishIndex
+    end
+    local function stopped()
+        return shouldStop ~= nil and shouldStop() and true or false
+    end
+    local hs = tonumber(hsValue.Value) or 0
+    if hs < 1 then
+        if stopped() then return false, "stopped" end
+        stage("Lobby 1/" .. finishIndex)
+        local okLobby, msgLobby = teleportToSpot(findSpawnSpot())
+        if not okLobby then return false, msgLobby end
+        if not waitForHighestSection(1, 8.0) then
+            return false, "progress not confirmed at lobby"
+        end
+        task.wait(delay)
+        hs = tonumber(hsValue.Value) or 0
+    end
+    for index = math.max(2, hs + 1), finishIndex - 1 do
+        if stopped() then return false, "stopped" end
+        if not sameRound() then return false, "round changed - run stopped" end
+        local section = resolveSectionByIndex(index)
+        if not section then return false, "section " .. index .. " not found" end
+        stage(string.format("Section %d/%d: %s", index, finishIndex, section.Name))
+        local spot = findSectionSpot(section)
+        if not spot then return false, "no safe platform in section " .. index end
+        local okStep, msgStep = teleportToSpot(spot)
+        if not okStep then return false, msgStep end
+        if not waitForHighestSection(index, 4.0) then
+            return false, "progress not confirmed at section " .. index
+        end
+        task.wait(delay)
+    end
+    if stopped() then return false, "stopped" end
+    if not sameRound() then return false, "round changed - run stopped" end
+    stage("Finish section " .. finishIndex .. "/" .. finishIndex)
+    local finishSpot = findSectionSpot(finishSection)
+    if not finishSpot then return false, "no safe platform in finish section" end
+    local okFinish, msgFinish = teleportToSpot(finishSpot)
+    if not okFinish then return false, msgFinish end
+    if not waitForHighestSection(finishIndex, 4.0) then
+        return false, "progress not confirmed at finish section"
+    end
+    task.wait(delay)
+    if stopped() then return false, "stopped" end
+    if not sameRound() then return false, "round changed - run stopped" end
+    return true, runCreatedAt, finishIndex
+end
+
 local function runToFinish(stageCallback)
     if state.finishing then return false, "finish run already in progress" end
+    if state.autofarm.running and state.autofarm.enabled then
+        return false, "autofarm is active - stop it first"
+    end
     local tower = getTower()
     local finishSection = getFinishSection()
     local dataFolder = getPlayerData()
@@ -687,41 +783,8 @@ local function runToFinish(stageCallback)
         return value and tostring(value.Value) or ""
     end
     local ok, done, message = pcall(function()
-        local hs = tonumber(hsValue.Value) or 0
-        if hs < 1 then
-            stage("Lobby 1/" .. finishIndex)
-            local okLobby, msgLobby = teleportToSpot(findSpawnSpot())
-            if not okLobby then return false, msgLobby end
-            if not waitForHighestSection(1, 8.0) then
-                return false, "progress not confirmed at lobby"
-            end
-            task.wait(0.15)
-            hs = tonumber(hsValue.Value) or 0
-        end
-        for index = math.max(2, hs + 1), finishIndex - 1 do
-            if not sameRound() then return false, "round changed - run stopped" end
-            local section = resolveSectionByIndex(index)
-            if not section then return false, "section " .. index .. " not found" end
-            stage(string.format("Section %d/%d: %s", index, finishIndex, section.Name))
-            local spot = findSectionSpot(section)
-            if not spot then return false, "no safe platform in section " .. index end
-            local okStep, msgStep = teleportToSpot(spot)
-            if not okStep then return false, msgStep end
-            if not waitForHighestSection(index, 4.0) then
-                return false, "progress not confirmed at section " .. index
-            end
-            task.wait(0.15)
-        end
-        if not sameRound() then return false, "round changed - run stopped" end
-        stage("Finish section " .. finishIndex .. "/" .. finishIndex)
-        local finishSpot = findSectionSpot(finishSection)
-        if not finishSpot then return false, "no safe platform in finish section" end
-        local okFinish, msgFinish = teleportToSpot(finishSpot)
-        if not okFinish then return false, msgFinish end
-        if not waitForHighestSection(finishIndex, 4.0) then
-            return false, "progress not confirmed at finish section"
-        end
-        task.wait(0.15)
+        local climbOk, climbErr = climbToFinishSection(stage, nil, 0.15)
+        if not climbOk then return false, climbErr end
         if not sameRound() then return false, "round changed - run stopped" end
         stage("Entering Finish zone")
         local coinsBefore = currentCoins()
@@ -4493,6 +4556,7 @@ UI.killbrickToggle = protectionTab:CreateToggle({
 })
 
 local startFinishRun
+local updateAutofarmStatus, startAutofarm, stopAutofarm
 local teleportTab = Window:CreateTab({ name = "Teleport" })
 teleportTab:CreateSection({ name = "Sections" })
 sectionLabels, sectionIndexByLabel = buildSectionOptions()
@@ -4555,6 +4619,38 @@ UI.progressText = teleportTab:CreateText({ name = "Server progress", text = "Ser
 UI.finishStatus = teleportTab:CreateText({ name = "Finish run", text = "Finish run: idle" })
 refreshSectionOptions(false)
 
+local autofarmTab = Window:CreateTab({ name = "Autofarm" })
+autofarmTab:CreateSection({ name = "Coin autofarm (no Finish)" })
+autofarmTab:CreateText({
+    name = "How it works",
+    text = "Climbs sections 2 to the finish section in order and stops on the finish section safe platform without touching the Finish zone. Waits for the round to end so the server pays the highestSection coin reward, then optionally hops to another public server of this place and resumes. Finish win and chat announcement are never triggered.",
+})
+UI.autofarmHopToggle = autofarmTab:CreateToggle({
+    name = "Auto Server Hop",
+    description = "After a round-end coin payout, teleport to another public server of this place and resume Autofarm.",
+    value = true,
+    callback = function(value)
+        state.autofarm.autoHop = value and true or false
+        if updateAutofarmStatus then updateAutofarmStatus() end
+    end,
+})
+autofarmTab:CreateButton({
+    name = "Start Autofarm",
+    description = "Runs coin-only rounds until stopped. Does not enter the Finish zone.",
+    callback = function()
+        if startAutofarm then startAutofarm() end
+    end,
+})
+autofarmTab:CreateButton({
+    name = "Stop Autofarm",
+    description = "Stops the Autofarm loop at the next check.",
+    callback = function()
+        if stopAutofarm then stopAutofarm("stopped") end
+    end,
+})
+UI.autofarmStatus = autofarmTab:CreateText({ name = "Autofarm status", text = "Autofarm: idle" })
+UI.autofarmDetail = autofarmTab:CreateText({ name = "Autofarm detail", text = "Autofarm detail: waiting" })
+
 local function updateProgressText()
     if not UI.progressText then return end
     local dataFolder = getPlayerData()
@@ -4595,10 +4691,403 @@ startFinishRun = function()
     return true
 end
 
+local function getGameNumber(name)
+    local gameValues = ReplicatedStorage:FindFirstChild("GameValues")
+    if not gameValues then return nil end
+    local value = gameValues:FindFirstChild(name)
+    if value and value:IsA("ValueBase") then
+        return tonumber(value.Value)
+    end
+    return tonumber(gameValues:GetAttribute(name))
+end
+
+local function getPlayerStat(name)
+    local dataFolder = getPlayerData()
+    local value = dataFolder and dataFolder:FindFirstChild(name)
+    if value and value:IsA("ValueBase") then
+        return tonumber(value.Value)
+    end
+    return nil
+end
+
+local function getCoins()
+    return getPlayerStat("coins")
+end
+
+local function getHighestSection()
+    return getPlayerStat("highestSection")
+end
+
+local function autofarmStopped()
+    return not state.alive or not state.autofarm.enabled
+end
+
+local function setAutofarmPhase(phase, message)
+    local af = state.autofarm
+    af.phase = phase
+    af.message = message or phase
+    updateAutofarmStatus()
+end
+
+updateAutofarmStatus = function()
+    local af = state.autofarm
+    local statusText = string.format(
+        "Autofarm: %s - %s | rounds %d | earned %d coins | hops %d",
+        tostring(af.phase or "idle"),
+        tostring(af.message or "idle"),
+        af.roundsCompleted or 0,
+        af.coinsEarned or 0,
+        af.hops or 0
+    )
+    local hs = getHighestSection()
+    local coins = getCoins()
+    local finishIndex = getFinishIndex()
+    local roundTimeout = getGameNumber("roundTimeout")
+    local roundTime = getGameNumber("roundTime")
+    local remaining = nil
+    if roundTimeout and roundTime then
+        remaining = math.max(0, roundTimeout - roundTime)
+    end
+    local detailText = string.format(
+        "Autofarm detail: highestSection %s / %s | coins %s | round left %s | last payout +%s",
+        hs and string.format("%d", math.floor(hs)) or "?",
+        tostring(finishIndex or "?"),
+        coins and string.format("%d", math.floor(coins)) or "?",
+        remaining and string.format("%.0fs", remaining) or "?",
+        tostring(af.lastPayout or 0)
+    )
+    if UI.autofarmStatus then pcall(function() UI.autofarmStatus:Set(statusText) end) end
+    if UI.autofarmDetail then pcall(function() UI.autofarmDetail:Set(detailText) end) end
+end
+
+stopAutofarm = function(reason)
+    local af = state.autofarm
+    local wasRunning = af.running or af.enabled
+    af.enabled = false
+    af.hopping = false
+    if af.running then
+        af.phase = "stopped"
+        af.message = tostring(reason or "stopped")
+    else
+        af.phase = "idle"
+        af.message = "idle"
+    end
+    updateAutofarmStatus()
+    if wasRunning then
+        Window:Notify({ title = "Autofarm", content = "Stopping..." })
+    end
+    return true
+end
+
+local function waitForAutofarmReady(timeout)
+    local deadline = os.clock() + (timeout or 15.0)
+    while os.clock() < deadline do
+        if autofarmStopped() then return false, "stopped" end
+        local tower = getTower()
+        local finishIndex = getFinishIndex()
+        local createdAt = getTowerCreatedAt()
+        local coins = getCoins()
+        local hs = getHighestSection()
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if tower and finishIndex and finishIndex >= 2 and createdAt ~= nil
+            and coins ~= nil and hs ~= nil and char and hum and hum.Health > 0 and root and root.Parent then
+            return true
+        end
+        task.wait(AUTOFARM_POLL_INTERVAL)
+    end
+    return false, "character or tower data not ready"
+end
+
+local function waitForAutofarmRoundEnd(runCreatedAt)
+    local roundTimeout = getGameNumber("roundTimeout") or AUTOFARM_DEFAULT_ROUND_TIMEOUT
+    local roundTime = getGameNumber("roundTime") or 0
+    local remaining = math.max(0, roundTimeout - roundTime)
+    local deadline = os.clock() + remaining + AUTOFARM_ROUND_GRACE
+    while os.clock() < deadline do
+        if autofarmStopped() then return false, "stopped" end
+        local current = getTowerCreatedAt()
+        if current ~= nil and current ~= runCreatedAt then
+            return true, current
+        end
+        if getCoins() == nil then return false, "player data lost" end
+        task.wait(AUTOFARM_POLL_INTERVAL)
+    end
+    return false, "round end timeout"
+end
+
+local function waitForAutofarmPayout(coinsBefore)
+    if coinsBefore == nil then return false, "coins value missing", nil end
+    local deadline = os.clock() + AUTOFARM_PAYOUT_WAIT
+    while os.clock() < deadline do
+        local coins = getCoins()
+        if coins and coins > coinsBefore then
+            return true, coins - coinsBefore, coins
+        end
+        if autofarmStopped() then return false, "stopped", coins end
+        task.wait(AUTOFARM_POLL_INTERVAL)
+    end
+    return false, "payout not confirmed", getCoins()
+end
+
+local function fetchAutofarmServers()
+    local url = string.format(
+        "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true",
+        game.PlaceId
+    )
+    local httpFn = request or http_request
+    if type(httpFn) ~= "function" then
+        return nil, "HTTP request API unavailable"
+    end
+    local ok, result = pcall(httpFn, { Url = url, Method = "GET" })
+    if not ok then return nil, "request failed: " .. tostring(result) end
+    if type(result) == "string" then return nil, "request error: " .. result end
+    if type(result) ~= "table" then return nil, "request returned no response" end
+    local status = tonumber(result.StatusCode)
+    if result.Success == false or (status and (status < 200 or status >= 300)) then
+        return nil, "server list HTTP " .. tostring(result.StatusCode or result.StatusMessage or "error")
+    end
+    local body = result.Body
+    if type(body) ~= "string" or body == "" then return nil, "empty server list response" end
+    local decodeOk, decoded = pcall(function()
+        return HttpService:JSONDecode(body)
+    end)
+    if not decodeOk or type(decoded) ~= "table" then return nil, "invalid server list JSON" end
+    local list = decoded.data
+    if type(list) ~= "table" then return nil, "server list missing data" end
+    return list
+end
+
+local function pickAutofarmServer(servers, currentJobId)
+    local best = nil
+    for _, entry in ipairs(servers) do
+        if type(entry) == "table" and type(entry.id) == "string" and entry.id ~= "" and entry.id ~= currentJobId then
+            local playing = tonumber(entry.playing) or 0
+            local maxPlayers = tonumber(entry.maxPlayers) or 0
+            local fps = tonumber(entry.fps) or 0
+            if maxPlayers <= 0 or playing < maxPlayers then
+                if not best
+                    or playing < best.playing
+                    or (playing == best.playing and fps > best.fps) then
+                    best = { id = entry.id, playing = playing, maxPlayers = maxPlayers, fps = fps }
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function buildAutofarmBootstrap()
+    return table.concat({
+        "local toolkit = nil",
+        "for attempt = 1, 3 do",
+        "    local ok = pcall(function()",
+        string.format('        loadstring(game:HttpGet("%s"))()', AUTOFARM_BOOTSTRAP_URL),
+        "    end)",
+        "    if ok and getgenv().__TowerOfHellToolkit then toolkit = getgenv().__TowerOfHellToolkit break end",
+        "    task.wait(2)",
+        "end",
+        "if not toolkit then return end",
+        "task.wait(1)",
+        "toolkit = getgenv().__TowerOfHellToolkit",
+        "if toolkit and toolkit.StartAutofarm then toolkit.StartAutofarm() end",
+    }, "\n")
+end
+
+local function hopToAutofarmServer()
+    local servers, err = fetchAutofarmServers()
+    if not servers then return false, err end
+    local target = pickAutofarmServer(servers, game.JobId)
+    if not target then return false, "no other public server found" end
+    local queued, queueErr = pcall(queue_on_teleport, buildAutofarmBootstrap())
+    if not queued then return false, "queue_on_teleport failed: " .. tostring(queueErr) end
+    local teleportOk, teleportErr = pcall(function()
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, target.id, LocalPlayer)
+    end)
+    if not teleportOk then return false, "teleport failed: " .. tostring(teleportErr) end
+    return true, target
+end
+
+local function runAutofarmLoop()
+    local af = state.autofarm
+    local failures = 0
+    local function fail(message, resetFailures)
+        if resetFailures then
+            failures = 0
+        else
+            failures = failures + 1
+        end
+        local text = tostring(message)
+        warnLog("autofarm: " .. text)
+        if failures >= AUTOFARM_MAX_FAILURES then
+            af.enabled = false
+            af.running = false
+            af.hopping = false
+            af.phase = "error"
+            af.message = text
+            af.lastError = text
+            updateAutofarmStatus()
+            Window:Notify({ title = "Autofarm", content = "Stopped after errors: " .. text })
+            return false
+        end
+        af.phase = "retrying"
+        af.message = string.format("%s (retry %d/%d)", text, failures, AUTOFARM_MAX_FAILURES)
+        updateAutofarmStatus()
+        task.wait(AUTOFARM_RETRY_DELAY)
+        return true
+    end
+    while state.alive and af.enabled do
+        af.hopping = false
+        local ready, readyErr = waitForAutofarmReady(15.0)
+        if not ready then
+            if autofarmStopped() then break end
+            if not fail(readyErr) then return end
+        else
+            local runCreatedAt = getTowerCreatedAt()
+            local finishIndex = getFinishIndex()
+            local coinsBefore = getCoins()
+            if not runCreatedAt or not finishIndex or finishIndex < 2 or coinsBefore == nil then
+                if not fail("tower state incomplete") then return end
+            else
+                setAutofarmPhase("climbing", string.format("climbing sections 2..%d", finishIndex))
+                local climbOk, climbA, climbB = climbToFinishSection(function(stageText)
+                    if af.enabled then
+                        af.phase = "climbing"
+                        af.message = tostring(stageText)
+                        updateAutofarmStatus()
+                    end
+                end, autofarmStopped, AUTOFARM_STEP_DELAY)
+                if not climbOk then
+                    if autofarmStopped() then break end
+                    local climbErr = tostring(climbA or "climb failed")
+                    if climbErr == "stopped" then break end
+                    if string.find(climbErr, "round changed", 1, true) then
+                        failures = 0
+                        setAutofarmPhase("waiting_round", "round changed - waiting for next round")
+                        task.wait(0.5)
+                    elseif not fail(climbErr) then
+                        return
+                    end
+                elseif getTowerCreatedAt() ~= climbA then
+                    failures = 0
+                    setAutofarmPhase("waiting_round", "round changed after climb - waiting for next round")
+                    task.wait(0.5)
+                else
+                    local reachedIndex = tonumber(climbB) or finishIndex
+                    local hs = getHighestSection()
+                    if hs == nil or hs < reachedIndex then
+                        if not fail("highestSection not confirmed at " .. tostring(reachedIndex)) then return end
+                    else
+                        coinsBefore = getCoins()
+                        setAutofarmPhase("waiting_round", string.format("highestSection %d/%d confirmed - waiting for round end", reachedIndex, finishIndex))
+                        local roundEnded, roundInfo = waitForAutofarmRoundEnd(climbA)
+                        if not roundEnded then
+                            if autofarmStopped() then break end
+                            if not fail(roundInfo) then return end
+                        else
+                            local paid, payoutOrErr, coinsAfter = waitForAutofarmPayout(coinsBefore)
+                            if not paid then
+                                if autofarmStopped() then break end
+                                if not fail(payoutOrErr) then return end
+                            else
+                                local payout = tonumber(payoutOrErr) or 0
+                                failures = 0
+                                af.roundsCompleted = af.roundsCompleted + 1
+                                af.coinsEarned = af.coinsEarned + payout
+                                af.lastPayout = payout
+                                af.lastError = nil
+                                warnLog(string.format("autofarm: round %s ended - payout +%d coins (balance %d)", tostring(climbA), payout, tonumber(coinsAfter) or -1))
+                                updateAutofarmStatus()
+                                local shouldHop = af.autoHop and af.enabled
+                                if shouldHop then
+                                    af.hopping = true
+                                    setAutofarmPhase("hopping", "payout +" .. tostring(payout) .. " confirmed - choosing another public server")
+                                    local hopOk, hopInfo = hopToAutofarmServer()
+                                    af.hopping = false
+                                    if not hopOk then
+                                        if not fail("hop failed: " .. tostring(hopInfo)) then return end
+                                    else
+                                        local target = hopInfo
+                                        af.hops = af.hops + 1
+                                        af.lastHopJobId = target.id
+                                        setAutofarmPhase("teleporting", string.format("teleporting to %s (%d/%d players)", tostring(target.id), target.playing or 0, target.maxPlayers or 0))
+                                        warnLog("autofarm: teleport queued for " .. tostring(target.id))
+                                        local teleportDeadline = os.clock() + AUTOFARM_TELEPORT_WAIT
+                                        while state.alive and os.clock() < teleportDeadline do
+                                            task.wait(AUTOFARM_POLL_INTERVAL)
+                                            if game.JobId == target.id then break end
+                                        end
+                                        if state.alive and game.JobId ~= target.id then
+                                            if not fail("teleport did not complete") then return end
+                                        end
+                                    end
+                                else
+                                    setAutofarmPhase("next_round", "payout +" .. tostring(payout) .. " confirmed - waiting for next round")
+                                    task.wait(0.5)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    af.hopping = false
+    af.running = false
+    if af.enabled then
+        af.enabled = false
+    end
+    if af.phase ~= "error" then
+        af.phase = "stopped"
+        af.message = "stopped"
+    end
+    updateAutofarmStatus()
+end
+
+startAutofarm = function()
+    local af = state.autofarm
+    if not state.alive then return false end
+    if state.finishing then
+        Window:Notify({ title = "Autofarm", content = "Finish run is active - stop it first" })
+        return false
+    end
+    if af.running or af.enabled then
+        Window:Notify({ title = "Autofarm", content = "Autofarm is already running" })
+        return false
+    end
+    af.enabled = true
+    af.running = true
+    af.hopping = false
+    af.lastError = nil
+    af.phase = "starting"
+    af.message = "starting"
+    updateAutofarmStatus()
+    af.thread = task.spawn(function()
+        local ok, err = pcall(runAutofarmLoop)
+        if not ok then
+            af.enabled = false
+            af.running = false
+            af.hopping = false
+            af.phase = "error"
+            af.message = "script error: " .. tostring(err)
+            af.lastError = af.message
+            warnLog("autofarm error: " .. tostring(err))
+            updateAutofarmStatus()
+            Window:Notify({ title = "Autofarm", content = "Stopped after script error - check console" })
+        end
+    end)
+    updateAutofarmStatus()
+    Window:Notify({ title = "Autofarm", content = af.autoHop and "Started (auto server hop on)" or "Started (auto server hop off)" })
+    return true
+end
+
 updateProgressText()
+updateAutofarmStatus()
 local lastTowerSignature = computeTowerSignature()
 
 local lastTowerCheck = 0
+local lastAutofarmStatus = 0
 local lastInfiniteJump = 0
 local function onHeartbeat()
     if not state.alive then return end
@@ -4622,6 +5111,10 @@ local function onHeartbeat()
         end
         updateProgressText()
     end
+    if now - lastAutofarmStatus >= AUTOFARM_UI_INTERVAL then
+        lastAutofarmStatus = now
+        updateAutofarmStatus()
+    end
 end
 connections[#connections + 1] = RunService.Heartbeat:Connect(onHeartbeat)
 connections[#connections + 1] = LocalPlayer.CharacterAdded:Connect(function()
@@ -4640,6 +5133,11 @@ local function cleanup()
     state.alive = false
     state.finishing = false
     state.finishWinCreatedAt = nil
+    state.autofarm.enabled = false
+    state.autofarm.running = false
+    state.autofarm.hopping = false
+    state.autofarm.phase = "stopped"
+    state.autofarm.message = "unloaded"
     for _, conn in ipairs(connections) do
         pcall(function() conn:Disconnect() end)
     end
@@ -4685,7 +5183,7 @@ local function cleanup()
 end
 
 env.__TowerOfHellToolkit = {
-    Version = "2.1.0",
+    Version = "2.2.0",
     Cleanup = cleanup,
     Status = function()
         local hum = getHumanoid()
@@ -4710,12 +5208,27 @@ env.__TowerOfHellToolkit = {
             highestSection = hsValue and hsValue.Value or nil,
             coins = coinsValue and coinsValue.Value or nil,
             localban = banValue and banValue.Value or nil,
+            autofarm = {
+                enabled = state.autofarm.enabled,
+                running = state.autofarm.running,
+                autoHop = state.autofarm.autoHop,
+                phase = state.autofarm.phase,
+                message = state.autofarm.message,
+                roundsCompleted = state.autofarm.roundsCompleted,
+                coinsEarned = state.autofarm.coinsEarned,
+                lastPayout = state.autofarm.lastPayout,
+                hops = state.autofarm.hops,
+                lastHopJobId = state.autofarm.lastHopJobId,
+                lastError = state.autofarm.lastError,
+            },
         }
     end,
     SetWalkSpeed = setWalkSpeed,
     SetJumpPower = setJumpPower,
     SetInfiniteJump = setInfiniteJump,
     SetKillbrickImmunity = setKillbrickImmunity,
+    StartAutofarm = startAutofarm,
+    StopAutofarm = stopAutofarm,
     TeleportToIndex = teleportToIndex,
     TeleportToFinish = runToFinish,
     EnterFinishZone = enterFinishZone,
