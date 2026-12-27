@@ -3551,6 +3551,8 @@ local SPEED_MIN, SPEED_MAX = 20, 200
 local JUMP_MIN, JUMP_MAX = 50, 250
 local FLY_MIN, FLY_MAX = 10, 200
 local UP = Vector3.new(0, 1, 0)
+local FLY_BIND_NAME = "SlapBattlesToolkitFly"
+local FLY_FACE_BIND_NAME = "SlapBattlesToolkitFlyFace"
 
 if type(env[ENV_KEY]) == "table" and type(env[ENV_KEY].Cleanup) == "function" then
     pcall(env[ENV_KEY].Cleanup)
@@ -3572,7 +3574,7 @@ local state = {
 local UI: { [string]: any } = {}
 local connections = {}
 local diedConnection = nil
-local flyConnection = nil
+local flyBound = false
 local currentCharacter = nil
 local currentHumanoid = nil
 local currentRoot = nil
@@ -3675,12 +3677,21 @@ local function setFlySpeed(value)
     return value
 end
 
+local function unbindFly()
+    pcall(function()
+        RunService:UnbindFromRenderStep(FLY_BIND_NAME)
+    end)
+    pcall(function()
+        RunService:UnbindFromRenderStep(FLY_FACE_BIND_NAME)
+    end)
+end
+
 local function stopFly(restorePlatformStand)
     local wasEnabled = state.flyEnabled
     state.flyEnabled = false
-    if flyConnection then
-        flyConnection:Disconnect()
-        flyConnection = nil
+    if flyBound then
+        flyBound = false
+        unbindFly()
     end
     if restorePlatformStand then
         local hum = currentHumanoid
@@ -3734,6 +3745,20 @@ local function flyStep(deltaTime)
     root.AssemblyAngularVelocity = Vector3.zero
 end
 
+local function flyFaceStep()
+    if not state.flyEnabled then return end
+    local root = currentRoot
+    if not root or not root.Parent then return end
+    local camera = Workspace.CurrentCamera
+    if not camera then return end
+    local current = state.flyCFrame or root.CFrame
+    local cf = CFrame.new(current.Position) * camera.CFrame.Rotation
+    state.flyCFrame = cf
+    root.CFrame = cf
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+end
+
 local function setFlyEnabled(enabled)
     if not state.alive then return false, "Script is unloading" end
     enabled = enabled and true or false
@@ -3758,10 +3783,19 @@ local function setFlyEnabled(enabled)
     end)
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
-    if flyConnection then
-        flyConnection:Disconnect()
+    if flyBound then
+        flyBound = false
+        unbindFly()
     end
-    flyConnection = RunService.RenderStepped:Connect(flyStep)
+    flyBound = true
+    local bound = pcall(function()
+        RunService:BindToRenderStep(FLY_BIND_NAME, Enum.RenderPriority.Camera.Value - 1, flyStep)
+        RunService:BindToRenderStep(FLY_FACE_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, flyFaceStep)
+    end)
+    if not bound then
+        stopFly(true)
+        return false, "Fly loop failed to start"
+    end
     return true
 end
 
@@ -3923,7 +3957,7 @@ movementTab:CreateText({
 })
 
 api = {
-    Version = "1.0.1",
+    Version = "1.0.2",
     State = state,
     Cleanup = cleanup,
     SetSpeedEnabled = function(enabled)
