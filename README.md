@@ -9,6 +9,7 @@ A hub for Roblox scripts written by AI. One script per game — `<name>.luau` at
 | [`staycation-toolkit.luau`](staycation-toolkit.luau) | Secret Staycation | 0xKun1 UI all-in-one toolkit — skin collection · player · movement · teleport · mode automation · rejoin restore | [docs/staycation-toolkit.md](docs/staycation-toolkit.md) · [한국어](docs/ko/staycation-toolkit.md) |
 | [`drive-cars-down-a-hill-autofarm.luau`](drive-cars-down-a-hill-autofarm.luau) | 🐮🚗 Drive Cars Down A Hill! | Checkpoint teleport auto coin farming (CP2–CP6 → rejoin same server loop) · auto-buy cheap unowned vehicles · rejoin restore | [docs/drive-cars-down-a-hill-autofarm.md](docs/drive-cars-down-a-hill-autofarm.md) · [한국어](docs/ko/drive-cars-down-a-hill-autofarm.md) |
 | [`universal-script.luau`](universal-script.luau) | Universal (any place) | 0xKun1 UI all-in-one toolkit — Player ESP · camera + silent aimbot · walk speed / jump / infinite jump / fly / noclip · teleport (player, cursor, teleport walk, clipboard) · anti-AFK · rejoin / server hop | [docs/universal-script.md](docs/universal-script.md) · [한국어](docs/ko/universal-script.md) |
+| [`tower-of-hell-toolkit.luau`](tower-of-hell-toolkit.luau) | Tower of Hell | 0xKun1 UI toolkit — section/finish teleport · walk speed / jump / infinite jump · anti-Kick bypass · KillBrick immunity | [docs/tower-of-hell-toolkit.md](docs/tower-of-hell-toolkit.md) · [한국어](docs/ko/tower-of-hell-toolkit.md) |
 
 ## Loading
 
