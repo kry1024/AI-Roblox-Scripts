@@ -348,6 +348,12 @@ local STRINGS = {
 	["이동 속도 16 · 점프력 13 으로 되돌렸습니다."] = { en = "Reset walk speed to 16 and jump power to 13.", zh = "移动速度重置为16、跳跃力为13。", ja = "移動速度を16、ジャンプ力を13に戻しました。" },
 	["비행 시작 — WASD(카메라 기준) · Space 상승 · LeftCtrl 하강"] = { en = "Flight started — WASD (camera-relative) · Space up · LeftCtrl down", zh = "飞行开始——WASD（相机相对）· Space 上升 · LeftCtrl 下降", ja = "飛行開始 — WASD（カメラ基準）· Space上昇 · LeftCtrl下降" },
 	["비행 실패"] = { en = "Flight failed", zh = "飞行失败", ja = "飛行失敗" },
+	["안티 플링 (AntiFling)"] = { en = "AntiFling", zh = "防击飞 (AntiFling)", ja = "アンチフリング (AntiFling)" },
+	["안티 플링 켜기"] = { en = "Enable AntiFling", zh = "启用防击飞", ja = "アンチフリングを有効化" },
+	["다른 플레이어가 Push 로 나를 날리지 못하게 막습니다. 끄면 원래 Push 가 다시 적용됩니다."] = { en = "Blocks other players from flinging you with Push. Turning off restores normal pushes.", zh = "阻止其他玩家用 Push 把你击飞。关闭后恢复正常 Push。", ja = "他のプレイヤーが Push で自分を吹き飛ばすのを防ぎます。オフで通常の Push に戻ります。" },
+	["안티 플링 켜짐 — 다른 플레이어의 Push 를 차단합니다."] = { en = "AntiFling on — blocking other players' pushes.", zh = "防击飞开启——已拦截其他玩家的 Push。", ja = "アンチフリング有効 — 他のプレイヤーの Push を遮断します。" },
+	["안티 플링 대기 — 스킨 모듈이 준비되면 자동으로 적용됩니다."] = { en = "AntiFling armed — applies automatically once the skin module loads.", zh = "防击飞待命——皮肤模块加载后自动生效。", ja = "アンチフリング待機 — スキンモジュールの準備ができ次第、自動で適用されます。" },
+	["안티 플링 꺼짐 — Push 를 원래대로 되돌렸습니다."] = { en = "AntiFling off — Push restored.", zh = "防击飞关闭——已恢复 Push。", ja = "アンチフリング無効 — Push を元に戻しました。" },
 	["홈 텔레포트 방어 설치 실패: "] = { en = "Home teleport guard install failed: ", zh = "Home 传送防护安装失败：", ja = "ホームテレポート防御の設置に失敗: " },
 	["재입장 큐 실패: "] = { en = "Rejoin queue failed: ", zh = "重入队列失败：", ja = "再入場キューの失敗: " },
 	["현재 place에는 포인트/리워드 시스템이 없습니다."] = { en = "No point/reward system in this place.", zh = "当前场所没有积分/奖励系统。", ja = "現在のプレイスにはポイント/報酬システムがありません。" },
@@ -2449,6 +2455,8 @@ local moveState = {
 	flyToggle = nil,
 	noclipEnabled = false,
 	noclipToggle = nil,
+	antiFlingEnabled = true,
+	antiFlingToggle = nil,
 }
 
 local noclipState = {
@@ -2571,12 +2579,22 @@ local flyState = {
 	connection = nil,
 	character = nil,
 	root = nil,
+	torso = nil,
+	handler = nil,
 	legLeft = nil,
 	legRight = nil,
 	previousCanMove = nil,
 	previousControllableTrigger = nil,
 	legLeftPos = nil,
 	legRightPos = nil,
+	legLocalLeft = nil,
+	legLocalRight = nil,
+	target = nil,
+	leftAlign = nil,
+	rightAlign = nil,
+	previousLeftAlignEnabled = nil,
+	previousRightAlignEnabled = nil,
+	fallbackLookFlat = nil,
 }
 
 local function stopFly(silent)
@@ -2603,15 +2621,34 @@ local function stopFly(silent)
 	local legLeft = flyState.legLeft
 	local legRight = flyState.legRight
 
-	local handler = character and getMovementHandler(character)
+	local leftAlign = flyState.leftAlign
+	local rightAlign = flyState.rightAlign
+	if leftAlign then
+		pcall(function()
+			leftAlign.Enabled = flyState.previousLeftAlignEnabled ~= false
+		end)
+	end
+	if rightAlign then
+		pcall(function()
+			rightAlign.Enabled = flyState.previousRightAlignEnabled ~= false
+		end)
+	end
+
+	local handler = flyState.handler
+	if not handler or not handler.Torso then
+		handler = character and getMovementHandler(character)
+	end
 	if handler then
 		pcall(function()
 			handler.CanMove = flyState.previousCanMove ~= false
+			if type(handler.UnlockControllableTrigger) == "function" then
+				handler:UnlockControllableTrigger()
+			end
 			handler.IsControllableTriggerLocked = nil
 			handler:SetControllableTrigger(flyState.previousControllableTrigger ~= false)
 		end)
 	end
-	local torso = character and character:FindFirstChild("Torso")
+	local torso = flyState.torso or (character and character:FindFirstChild("Torso"))
 	if torso then
 		pcall(function()
 			torso.AssemblyLinearVelocity = Vector3.zero
@@ -2646,13 +2683,22 @@ local function stopFly(silent)
 
 	flyState.character = nil
 	flyState.root = nil
+	flyState.torso = nil
+	flyState.handler = nil
 	flyState.legLeft = nil
 	flyState.legRight = nil
 	flyState.previousCanMove = nil
 	flyState.previousControllableTrigger = nil
 	flyState.legLeftPos = nil
 	flyState.legRightPos = nil
-	noclipState.savedCanCollide = nil
+	flyState.legLocalLeft = nil
+	flyState.legLocalRight = nil
+	flyState.target = nil
+	flyState.leftAlign = nil
+	flyState.rightAlign = nil
+	flyState.previousLeftAlignEnabled = nil
+	flyState.previousRightAlignEnabled = nil
+	flyState.fallbackLookFlat = nil
 	-- 비행 중 이동 거리로 속도 trim 이 오염되지 않게 측정 창과 trim 초기화
 	speedState.trim = 0
 	speedState.windowPosition = nil
@@ -2794,6 +2840,159 @@ local function setNoclip(enabled)
 	return ok, message
 end
 
+-- 안티 플링 (AntiFling): 들어오는 Push 는 로컬 스킨 모듈의 Push(a2, a3) 가 ApplyImpulse 로 처리한다.
+-- 켜져 있는 동안 현재 스킨 인스턴스의 Push 를 no-op 래퍼로 덮고, 끄면 원래 메서드로 되돌린다.
+local antiFlingState = {
+	connection = nil,
+	skin = nil,
+	originalPush = nil,
+	hadOwnPush = false,
+	wrapped = false,
+	lastCheck = 0,
+}
+
+local function restoreSkinPush()
+	local skin = antiFlingState.skin
+	if skin and antiFlingState.wrapped then
+		pcall(function()
+			if antiFlingState.hadOwnPush then
+				rawset(skin, "Push", antiFlingState.originalPush)
+			else
+				rawset(skin, "Push", nil)
+			end
+		end)
+	end
+	antiFlingState.skin = nil
+	antiFlingState.originalPush = nil
+	antiFlingState.hadOwnPush = false
+	antiFlingState.wrapped = false
+end
+
+local function resolveCharacterSkinHandler()
+	local systems = ReplicatedStorage:FindFirstChild("PlayerSystems")
+	local characterSystems = systems and systems:FindFirstChild("CharacterSystems")
+	local skinSystem = characterSystems and characterSystems:FindFirstChild("SkinSystem")
+	local modules = skinSystem and skinSystem:FindFirstChild("Modules")
+	local script = modules and modules:FindFirstChild("CharacterSkinHandler")
+	if not script then
+		return nil
+	end
+	local ok, handler = pcall(require, script)
+	if ok and type(handler) == "table" then
+		return handler
+	end
+	return nil
+end
+
+local function getCharacterSkinModule(character)
+	local handler = resolveCharacterSkinHandler()
+	if not handler or not character then
+		return nil
+	end
+	local ok, module = pcall(function()
+		return handler:GetSkinModule(character)
+	end)
+	if ok and type(module) == "table" then
+		return module
+	end
+	local torso = character:FindFirstChild("Torso")
+	if torso then
+		local okTorso, torsoModule = pcall(function()
+			return handler:GetSkinModule(torso)
+		end)
+		if okTorso and type(torsoModule) == "table" then
+			return torsoModule
+		end
+	end
+	return nil
+end
+
+local function wrapAntiFlingSkin()
+	if moveState.antiFlingEnabled ~= true then
+		return false
+	end
+	local skin = getCharacterSkinModule(LocalPlayer.Character)
+	if not skin then
+		return false
+	end
+	if antiFlingState.wrapped and antiFlingState.skin == skin and rawget(skin, "Push") ~= nil then
+		return true
+	end
+	if antiFlingState.skin ~= skin then
+		restoreSkinPush()
+	end
+	local hadOwn = rawget(skin, "Push") ~= nil
+	local original = skin.Push
+	if type(original) ~= "function" then
+		return false
+	end
+	local ok = pcall(function()
+		rawset(skin, "Push", function(self, velocityValue, directionVector)
+			if moveState.antiFlingEnabled == true then
+				return
+			end
+			return original(self, velocityValue, directionVector)
+		end)
+	end)
+	if not ok then
+		return false
+	end
+	antiFlingState.skin = skin
+	antiFlingState.originalPush = original
+	antiFlingState.hadOwnPush = hadOwn
+	antiFlingState.wrapped = true
+	return true
+end
+
+local function restoreAntiFling()
+	if antiFlingState.connection then
+		pcall(function()
+			antiFlingState.connection:Disconnect()
+		end)
+		antiFlingState.connection = nil
+	end
+	restoreSkinPush()
+end
+
+local function startAntiFlingLoop()
+	if antiFlingState.connection then
+		return
+	end
+	antiFlingState.lastCheck = 0
+	antiFlingState.connection = RunService.Heartbeat:Connect(function()
+		if moveState.antiFlingEnabled ~= true then
+			return
+		end
+		local now = os.clock()
+		if now - antiFlingState.lastCheck < 0.25 then
+			return
+		end
+		antiFlingState.lastCheck = now
+		pcall(wrapAntiFlingSkin)
+	end)
+end
+
+local function setAntiFling(enabled, silent)
+	moveState.antiFlingEnabled = enabled == true
+	if moveState.antiFlingEnabled then
+		startAntiFlingLoop()
+		local applied = wrapAntiFlingSkin()
+		if not silent then
+			moveLog(applied and "안티 플링 켜짐 — 다른 플레이어의 Push 를 차단합니다." or "안티 플링 대기 — 스킨 모듈이 준비되면 자동으로 적용됩니다.")
+		end
+	else
+		restoreAntiFling()
+		if not silent then
+			moveLog("안티 플링 꺼짐 — Push 를 원래대로 되돌렸습니다.")
+		end
+	end
+	return true
+end
+
+task.spawn(function()
+	setAntiFling(true, true)
+end)
+
 -- 게임 자체 복제 이동 경로: 프레임마다 등록분을 workspace:BulkMoveTo 로 적용한다(PostSimulation).
 -- Model/Part:BulkMoveTo 는 이 executor 에서 막혀 있어 핸들러 모듈 경유로 쓴다.
 local BulkMoveHandler = nil
@@ -2811,26 +3010,39 @@ local function startFly()
 	end
 
 	local handler = getMovementHandler(character)
-	local legLeft = character:FindFirstChild("LeftLegBase")
-	local legRight = character:FindFirstChild("RightLegBase")
+	local torso = (handler and handler.Torso) or character:FindFirstChild("Torso")
+	if not handler or not torso then
+		return false, "비행 핸들러를 찾지 못했습니다."
+	end
+	local legLeft = handler.LeftLegBase or character:FindFirstChild("LeftLegBase")
+	local legRight = handler.RightLegBase or character:FindFirstChild("RightLegBase")
 
-	flyState.previousCanMove = true
-	if handler then
-		flyState.previousCanMove = handler.CanMove ~= false
+	flyState.previousCanMove = handler.CanMove ~= false
+	flyState.previousControllableTrigger = handler.ControllableTrigger
+	pcall(function()
+		handler.CanMove = false
+		handler:SetControllableTrigger(false)
+		handler:LockControllableTrigger()
+	end)
+
+	-- 레그 AlignOrientation 은 끄고 몸통 각속도로 상체를 카메라 방향에 PD 제어한다(질량 0.18 + 토크 250 → 진동 원인).
+	local leftAlign = torso:FindFirstChild("LeftLegAlignOrientation")
+	local rightAlign = torso:FindFirstChild("RightLegAlignOrientation")
+	flyState.leftAlign = leftAlign
+	flyState.rightAlign = rightAlign
+	flyState.previousLeftAlignEnabled = leftAlign and leftAlign.Enabled or nil
+	flyState.previousRightAlignEnabled = rightAlign and rightAlign.Enabled or nil
+	if leftAlign then
 		pcall(function()
-			handler.CanMove = false
+			leftAlign.Enabled = false
 		end)
 	end
-	-- 걷기 때와 같은 복제 경로로만 움직인다: 핸들러를 잠그고 레그 타깃 + 몸통 속도를 구동한다.
-	-- 몸통/세그먼트를 직접 BulkMove/PivotTo 하면 로컬에만 보이고 다른 클라이언트에 복제되지 않는다(관찰자 테스트).
-	-- 레그베이스만 등록하면 몸통은 소켓이 못 끌어올려 떨어지고, 몸통 속도만 주면 레그 타깃에 묶여 뜨지 않는다.
-	if handler then
-		flyState.previousControllableTrigger = handler.ControllableTrigger
+	if rightAlign then
 		pcall(function()
-			handler:SetControllableTrigger(false)
-			handler:LockControllableTrigger()
+			rightAlign.Enabled = false
 		end)
 	end
+
 	local function currentLegPos(part)
 		if handler and part then
 			local okPos, pos = pcall(function()
@@ -2842,14 +3054,33 @@ local function startFly()
 		end
 		return part and part.Position or nil
 	end
-	flyState.legLeftPos = currentLegPos(legLeft)
-	flyState.legRightPos = currentLegPos(legRight)
+	local startLeft = currentLegPos(legLeft)
+	local startRight = currentLegPos(legRight)
+	flyState.legLeftPos = startLeft
+	flyState.legRightPos = startRight
+	flyState.legLocalLeft = startLeft and root.CFrame:ToObjectSpace(CFrame.new(startLeft)).Position or nil
+	flyState.legLocalRight = startRight and root.CFrame:ToObjectSpace(CFrame.new(startRight)).Position or nil
 
 	flyState.active = true
 	flyState.character = character
 	flyState.root = root
+	flyState.torso = torso
+	flyState.handler = handler
+	-- 지면 접촉 중에는 회전이 마찰로 막히므로 이륙 시 5스터드 띄워 호버링한다.
+	flyState.target = root.Position + Vector3.new(0, 5, 0)
+	flyState.fallbackLookFlat = Vector3.new(0, 0, -1)
 	flyState.legLeft = legLeft
 	flyState.legRight = legRight
+
+	pcall(function()
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		torso.AssemblyLinearVelocity = Vector3.zero
+		torso.AssemblyAngularVelocity = Vector3.zero
+	end)
+
+	local kpPos, kpAng, maxOmega, maxLead = 8, 12, 10, 6
+	local gravity = workspace.Gravity
 
 	flyState.connection = RunService.RenderStepped:Connect(function(dt)
 		if not flyState.active then
@@ -2866,67 +3097,77 @@ local function startFly()
 			return
 		end
 
-		local direction = Vector3.new(0, 0, 0)
+		local lookVec = cameraCFrame.LookVector
+		local lookFlat = Vector3.new(lookVec.X, 0, lookVec.Z)
+		if lookFlat.Magnitude < 1e-3 then
+			lookFlat = flyState.fallbackLookFlat
+		else
+			lookFlat = lookFlat.Unit
+			flyState.fallbackLookFlat = lookFlat
+		end
+
+		local direction = Vector3.zero
 		if UserInputService:IsKeyDown(Enum.KeyCode.W) then
-			direction = direction + cameraCFrame.LookVector
+			direction += lookVec
 		end
 		if UserInputService:IsKeyDown(Enum.KeyCode.S) then
-			direction = direction - cameraCFrame.LookVector
+			direction -= lookVec
 		end
 		if UserInputService:IsKeyDown(Enum.KeyCode.D) then
-			direction = direction + cameraCFrame.RightVector
+			direction += cameraCFrame.RightVector
 		end
 		if UserInputService:IsKeyDown(Enum.KeyCode.A) then
-			direction = direction - cameraCFrame.RightVector
+			direction -= cameraCFrame.RightVector
 		end
 		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
-			direction = direction + Vector3.new(0, 1, 0)
+			direction += Vector3.new(0, 1, 0)
 		end
 		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
-			direction = direction - Vector3.new(0, 1, 0)
+			direction -= Vector3.new(0, 1, 0)
 		end
 
-		-- 카메라가 보는 방향으로 몸통 회전 (핸들러 RotateBody 미러, 비행 중에도 적용)
-		if handler and cameraCFrame then
+		local dirUnit = direction.Magnitude > 1e-3 and direction.Unit or Vector3.zero
+		local speed = math.clamp(moveState.flySpeed, 10, 400)
+		local stepDt = math.clamp(dt, 0, 0.1)
+		local target = flyState.target + dirUnit * speed * stepDt
+
+		-- 벽/천장에 막혀도 목표점이 도망가지 않게 몸에서 maxLead 스터드 이내로 제한한다.
+		local err = target - root.Position
+		if err.Magnitude > maxLead then
+			target = root.Position + err.Unit * maxLead
+			err = target - root.Position
+		end
+		flyState.target = target
+
+		local desired = CFrame.lookAt(target, target + lookFlat)
+		if BulkMoveHandler and flyState.legLocalLeft and legLeft then
+			local legPosL = (desired * CFrame.new(flyState.legLocalLeft)).Position
+			flyState.legLeftPos = legPosL
 			pcall(function()
-				local lookFlat = Vector3.new(cameraCFrame.LookVector.X, 0, cameraCFrame.LookVector.Z)
-				if lookFlat.Magnitude > 0.01 and handler.Torso then
-					local offset = handler.SkinModule.DefaultOrientationOffset
-					local facing = (CFrame.lookAt(handler.Torso.Position, handler.Torso.Position + lookFlat))
-						* CFrame.Angles(math.rad(offset.X), math.rad(offset.Y), math.rad(offset.Z))
-					if handler.Torso.RightLegAlignOrientation then
-						handler.Torso.RightLegAlignOrientation.CFrame = facing
-					end
-					if handler.Torso.LeftLegAlignOrientation then
-						handler.Torso.LeftLegAlignOrientation.CFrame = facing
-					end
-				end
+				handler:LegBasePos(legLeft, legPosL)
 			end)
+			BulkMoveHandler:RegisterObjectCFrame(legLeft, CFrame.new(legPosL))
+		end
+		if BulkMoveHandler and flyState.legLocalRight and legRight then
+			local legPosR = (desired * CFrame.new(flyState.legLocalRight)).Position
+			flyState.legRightPos = legPosR
+			pcall(function()
+				handler:LegBasePos(legRight, legPosR)
+			end)
+			BulkMoveHandler:RegisterObjectCFrame(legRight, CFrame.new(legPosR))
 		end
 
-		if BulkMoveHandler and handler and handler.Torso and flyState.legLeftPos and flyState.legRightPos then
-			local moving = direction.Magnitude > 0
-			local speed = math.clamp(moveState.flySpeed, 10, 400)
-			local velocity = Vector3.zero
-			if moving then
-				velocity = direction.Unit * speed
-				local delta = velocity * dt
-				flyState.legLeftPos = flyState.legLeftPos + delta
-				flyState.legRightPos = flyState.legRightPos + delta
-			end
-			pcall(function()
-				handler:LegBasePos(handler.LeftLegBase, flyState.legLeftPos)
-				handler:LegBasePos(handler.RightLegBase, flyState.legRightPos)
-			end)
-			BulkMoveHandler:RegisterObjectCFrame(handler.LeftLegBase, CFrame.new(flyState.legLeftPos))
-			BulkMoveHandler:RegisterObjectCFrame(handler.RightLegBase, CFrame.new(flyState.legRightPos))
-			pcall(function()
-				handler.Torso.AssemblyLinearVelocity = velocity
-			end)
-		elseif direction.Magnitude > 0 then
-			local speed = math.clamp(moveState.flySpeed, 10, 400)
-			character:PivotTo(character:GetPivot() + direction.Unit * speed * dt)
+		local corr = err * kpPos
+		if corr.Magnitude > 80 then
+			corr = corr.Unit * 80
 		end
+		local velocity = dirUnit * speed + corr + Vector3.new(0, gravity * stepDt, 0)
+		local errRot = desired * root.CFrame:Inverse()
+		local axis, angle = errRot:ToAxisAngle()
+		pcall(function()
+			torso.AssemblyLinearVelocity = velocity
+			torso.AssemblyAngularVelocity = axis * math.clamp(angle * kpAng, -maxOmega, maxOmega)
+		end)
 	end)
 
 	return true, "비행을 시작했습니다."
@@ -3008,6 +3249,16 @@ local movementRespawnConnection = LocalPlayer.CharacterAdded:Connect(function(ch
 	if flyState.active then
 		stopFly(true)
 	end
+	antiFlingState.lastCheck = 0
+	if moveState.antiFlingEnabled == true then
+		restoreSkinPush()
+		task.spawn(function()
+			local deadline = os.clock() + 6
+			repeat
+				task.wait(0.1)
+			until os.clock() >= deadline or wrapAntiFlingSkin()
+		end)
+	end
 	local wantNoclip = moveState.noclipEnabled == true
 	if noclipState.active then
 		pcall(function()
@@ -3061,6 +3312,8 @@ env.__StaycationToolkitCleanup = function()
 			restoreNoclip(true)
 		end)
 	end
+	restoreAntiFling()
+	moveState.antiFlingEnabled = false
 	moveState.noclipEnabled = false
 	if spectateState.active then
 		stopSpectate(true)
@@ -8565,6 +8818,17 @@ moveState.noclipToggle = MoveTab:CreateToggle({
 	value = false,
 	callback = function(value)
 		setNoclip(value == true)
+	end,
+})
+
+MoveTab:CreateDivider({ text = "안티 플링 (AntiFling)" })
+
+moveState.antiFlingToggle = MoveTab:CreateToggle({
+	name = "안티 플링 켜기",
+	description = "다른 플레이어가 Push 로 나를 날리지 못하게 막습니다. 끄면 원래 Push 가 다시 적용됩니다.",
+	value = moveState.antiFlingEnabled,
+	callback = function(value)
+		setAntiFling(value == true, false)
 	end,
 })
 
