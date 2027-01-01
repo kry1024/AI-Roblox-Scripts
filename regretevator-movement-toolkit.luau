@@ -3,14 +3,16 @@
     Developer: 0xKun1
     Game: Regretevator [Elevator Simulator]
     PlaceId: 4972273297
-    PlaceVersion: 8731
-    Anticheat: None found - dump-anticheat-hooks showed clean C-closure metamethods (__index/__namecall/__newindex) and zero injected frame listeners; index scan of 864 scripts found no Kick or speed-enforcement code. The server-side Osmium effect system can overwrite Humanoid.WalkSpeed on emote/boost events, so active speed and jump overrides re-apply every Heartbeat.
+    PlaceVersion: 8735
+    Anticheat: None found - dump-anticheat-hooks showed clean C-closure metamethods (__index/__namecall/__newindex) and zero injected frame listeners; index scan of 1086 scripts found no Kick or speed-enforcement code. The server-side Osmium effect system can overwrite Humanoid.WalkSpeed on emote/boost events, so active speed and jump overrides re-apply every Heartbeat. Fullbright only writes local Lighting properties, the overlay only reads local tags/attributes, and coin collection / Round Complete only move the character CFrame onto Coin-tagged parts or the floor WinPart and fire touch interest; no remote is fired or blocked.
     Executor: Real
-    Last dumped: 2026-12-30
+    Last dumped: 2027-01-01
 ]]
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local CollectionService = game:GetService("CollectionService")
 
 local LocalPlayer = Players.LocalPlayer
 local env = getgenv()
@@ -20,6 +22,14 @@ local DEFAULT_JUMP_POWER = 15
 local DEFAULT_JUMP_HEIGHT = 7.2
 local DEFAULT_USE_JUMP_POWER = true
 local DEFAULT_FLY_SPEED = 64
+local FULLBRIGHT_VALUES = {
+    Brightness = 2,
+    ClockTime = 14,
+    Ambient = Color3.fromRGB(255, 255, 255),
+    OutdoorAmbient = Color3.fromRGB(255, 255, 255),
+    GlobalShadows = false,
+    FogEnd = 100000,
+}
 local KEY_DEBOUNCE = 0.2
 
 if env.__RegretevatorToolkit and type(env.__RegretevatorToolkit.Cleanup) == "function" then
@@ -36,12 +46,28 @@ local state = {
     flySpeed = DEFAULT_FLY_SPEED,
     noclipEnabled = false,
     infiniteJump = false,
+    fullbrightEnabled = false,
+    overlayEnabled = true,
+    collectingCoins = false,
+    lastCoinCollected = 0,
+    lastCoinTotal = 0,
+    completingRound = false,
+    lastWinPart = nil,
+    lastRoundComplete = false,
 }
 
 local UI: { [string]: any } = {}
 local connections = {}
 local noclipSaved = {}
 local flyPosition: Vector3? = nil
+local savedLighting = nil
+local spaceHeld = false
+local overlayGui = nil
+local overlayLabels = {}
+local overlayElapsed = 0
+local overlayPosition = UDim2.new(1, -12, 0, 46)
+local overlayDragChanged = nil
+local overlayDragEnded = nil
 
 local function track(connection)
     connections[#connections + 1] = connection
@@ -217,9 +243,438 @@ end
 
 local function setInfiniteJumpEnabled(enabled)
     state.infiniteJump = enabled
+    if not enabled then
+        spaceHeld = false
+    end
     if UI.infiniteJumpToggle then
         pcall(function() UI.infiniteJumpToggle:Set(enabled, true) end)
     end
+end
+
+local function applyFullbright()
+    for property, value in pairs(FULLBRIGHT_VALUES) do
+        if Lighting[property] ~= value then
+            Lighting[property] = value
+        end
+    end
+end
+
+local function restoreLighting()
+    if not savedLighting then
+        return
+    end
+    for property, value in pairs(savedLighting) do
+        pcall(function()
+            Lighting[property] = value
+        end)
+    end
+    savedLighting = nil
+end
+
+local function setFullbrightEnabled(enabled)
+    state.fullbrightEnabled = enabled
+    if enabled then
+        if not savedLighting then
+            savedLighting = {
+                Brightness = Lighting.Brightness,
+                ClockTime = Lighting.ClockTime,
+                Ambient = Lighting.Ambient,
+                OutdoorAmbient = Lighting.OutdoorAmbient,
+                GlobalShadows = Lighting.GlobalShadows,
+                FogEnd = Lighting.FogEnd,
+            }
+        end
+        applyFullbright()
+    else
+        restoreLighting()
+    end
+    if UI.fullbrightToggle then
+        pcall(function() UI.fullbrightToggle:Set(enabled, true) end)
+    end
+end
+
+local function getOverlayParent()
+    local hiddenOk, hidden = pcall(function()
+        return gethui and gethui() or nil
+    end)
+    if hiddenOk and hidden then
+        return hidden
+    end
+    local coreOk, coreGui = pcall(function()
+        return game:GetService("CoreGui")
+    end)
+    if coreOk and coreGui then
+        return coreGui
+    end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local function stopOverlayDrag()
+    if overlayDragChanged then
+        pcall(function()
+            overlayDragChanged:Disconnect()
+        end)
+        overlayDragChanged = nil
+    end
+    if overlayDragEnded then
+        pcall(function()
+            overlayDragEnded:Disconnect()
+        end)
+        overlayDragEnded = nil
+    end
+end
+
+local function ensureOverlay()
+    if overlayGui and overlayGui.Parent then
+        return overlayGui
+    end
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "RegretevatorToolkitOverlay"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 2147483647
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+    local panel = Instance.new("Frame")
+    panel.Name = "Panel"
+    panel.AnchorPoint = Vector2.new(1, 0)
+    panel.Position = overlayPosition
+    panel.Size = UDim2.new(0, 260, 0, 0)
+    panel.AutomaticSize = Enum.AutomaticSize.Y
+    panel.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+    panel.BackgroundTransparency = 0.35
+    panel.BorderSizePixel = 0
+    panel.Active = true
+
+    local padding = Instance.new("UIPadding")
+    padding.PaddingTop = UDim.new(0, 8)
+    padding.PaddingBottom = UDim.new(0, 8)
+    padding.PaddingLeft = UDim.new(0, 10)
+    padding.PaddingRight = UDim.new(0, 10)
+    padding.Parent = panel
+
+    local layout = Instance.new("UIListLayout")
+    layout.FillDirection = Enum.FillDirection.Vertical
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Padding = UDim.new(0, 2)
+    layout.Parent = panel
+
+    local function makeLabel(name, order, textSize, color)
+        local label = Instance.new("TextLabel")
+        label.Name = name
+        label.LayoutOrder = order
+        label.Size = UDim2.new(1, 0, 0, 0)
+        label.AutomaticSize = Enum.AutomaticSize.Y
+        label.BackgroundTransparency = 1
+        label.Font = Enum.Font.RobotoMono
+        label.TextSize = textSize
+        label.TextColor3 = color
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.TextYAlignment = Enum.TextYAlignment.Top
+        label.TextWrapped = true
+        label.Text = ""
+        label.Parent = panel
+        return label
+    end
+
+    overlayLabels = {
+        title = makeLabel("Title", 1, 14, Color3.fromRGB(255, 255, 255)),
+        players = makeLabel("Players", 2, 13, Color3.fromRGB(235, 235, 240)),
+        alive = makeLabel("Alive", 3, 13, Color3.fromRGB(235, 235, 240)),
+        timer = makeLabel("Timer", 4, 13, Color3.fromRGB(255, 226, 120)),
+        spectators = makeLabel("Spectators", 5, 13, Color3.fromRGB(235, 235, 240)),
+    }
+    overlayLabels.title.Text = "0xKun1 | Regretevator"
+
+    panel.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        stopOverlayDrag()
+        local startPosition = panel.Position
+        local startPointer = input.Position
+        overlayDragChanged = UserInputService.InputChanged:Connect(function(changed)
+            if changed.UserInputType ~= Enum.UserInputType.MouseMovement and changed.UserInputType ~= Enum.UserInputType.Touch then
+                return
+            end
+            local delta = changed.Position - startPointer
+            local newX = startPosition.X.Offset + delta.X
+            local newY = startPosition.Y.Offset + delta.Y
+            local camera = workspace.CurrentCamera
+            local viewport = camera and camera.ViewportSize or Vector2.new(1920, 1080)
+            local panelSize = panel.AbsoluteSize
+            newX = math.clamp(newX, panelSize.X - viewport.X, 0)
+            newY = math.clamp(newY, 0, math.max(0, viewport.Y - panelSize.Y))
+            panel.Position = UDim2.new(startPosition.X.Scale, newX, startPosition.Y.Scale, newY)
+            overlayPosition = panel.Position
+        end)
+        overlayDragEnded = UserInputService.InputEnded:Connect(function(ended)
+            if ended.UserInputType == input.UserInputType then
+                stopOverlayDrag()
+            end
+        end)
+    end)
+
+    panel.Parent = gui
+    gui.Parent = getOverlayParent()
+    overlayGui = gui
+    return gui
+end
+
+local function destroyOverlay()
+    stopOverlayDrag()
+    if overlayGui then
+        pcall(function()
+            overlayGui:Destroy()
+        end)
+        overlayGui = nil
+        overlayLabels = {}
+    end
+end
+
+local function updateOverlay()
+    if not state.overlayEnabled then
+        return
+    end
+    if not overlayGui or not overlayGui.Parent then
+        ensureOverlay()
+    end
+    if not overlayLabels.players then
+        return
+    end
+    local players = Players:GetPlayers()
+    local total = #players
+    local alive = 0
+    local spectators = {}
+    for _, player in ipairs(players) do
+        local isSpectating = CollectionService:HasTag(player, "Spectators")
+        if isSpectating then
+            table.insert(spectators, player.DisplayName ~= "" and player.DisplayName or player.Name)
+        end
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if player:GetAttribute("InElevator") == true
+            and not isSpectating
+            and humanoid
+            and humanoid.Health > 0
+            and humanoid:GetState() ~= Enum.HumanoidStateType.Dead then
+            alive += 1
+        end
+    end
+    overlayLabels.players.Text = string.format("Players: %d", total)
+    overlayLabels.alive.Text = string.format("Alive: %d", alive)
+    local needed = workspace:FindFirstChild("Needed")
+    local ongoing = needed and needed:GetAttribute("FloorOngoing")
+    local endTime = workspace:GetAttribute("FloorTimestampEnd")
+    local timerText = "Round: --:--"
+    if ongoing == true and typeof(endTime) == "number" then
+        local remaining = math.max(0, math.floor(endTime - workspace:GetServerTimeNow()))
+        timerText = string.format("Round: %02d:%02d", remaining // 60, remaining % 60)
+    elseif ongoing == false then
+        timerText = "Round: lobby"
+    end
+    overlayLabels.timer.Text = timerText
+    if #spectators > 0 then
+        overlayLabels.spectators.Text = string.format("Spectating (%d): %s", #spectators, table.concat(spectators, ", "))
+    else
+        overlayLabels.spectators.Text = "Spectating (0): none"
+    end
+end
+
+local function setOverlayEnabled(enabled)
+    state.overlayEnabled = enabled
+    if enabled then
+        ensureOverlay()
+        updateOverlay()
+    else
+        destroyOverlay()
+    end
+    if UI.overlayToggle then
+        pcall(function() UI.overlayToggle:Set(enabled, true) end)
+    end
+end
+
+local function collectAllCoins()
+    if state.collectingCoins then
+        return false, "busy"
+    end
+    local humanoid = getHumanoid()
+    local root = getRoot()
+    if not humanoid or not root or humanoid.Health <= 0 then
+        return false, "no_character"
+    end
+    if CollectionService:HasTag(LocalPlayer, "Spectators") then
+        return false, "spectating"
+    end
+    local coins = {}
+    for _, coin in ipairs(CollectionService:GetTagged("Coin")) do
+        if coin:IsA("BasePart") and coin:IsDescendantOf(workspace) then
+            table.insert(coins, coin)
+        end
+    end
+    state.lastCoinTotal = #coins
+    state.lastCoinCollected = 0
+    if #coins == 0 then
+        return false, "no_coins"
+    end
+    state.collectingCoins = true
+    local originalCFrame = root.CFrame
+    local originalFlyPosition = flyPosition
+    task.spawn(function()
+        local collected = 0
+        local touch = firetouchinterest
+        for _, coin in ipairs(coins) do
+            if not state.collectingCoins or not coin.Parent or not root.Parent or humanoid.Health <= 0 then
+                break
+            end
+            local target = coin.Position
+            pcall(function()
+                root.CFrame = CFrame.new(target) * originalCFrame.Rotation
+            end)
+            if state.flyEnabled then
+                flyPosition = target
+            end
+            if touch then
+                pcall(function() touch(root, coin, true) end)
+            end
+            task.wait(0.1)
+            if touch then
+                pcall(function() touch(root, coin, false) end)
+            end
+            if not coin.Parent then
+                collected += 1
+            end
+            state.lastCoinCollected = collected
+            task.wait(0.03)
+        end
+        if root.Parent then
+            pcall(function()
+                root.CFrame = originalCFrame
+                root.AssemblyLinearVelocity = Vector3.zero
+            end)
+        end
+        flyPosition = originalFlyPosition
+        state.collectingCoins = false
+        if UI.window then
+            pcall(function()
+                UI.window:Notify({ title = "Regretevator Toolkit", content = string.format("Coins collected: %d / %d", collected, #coins) })
+            end)
+        end
+    end)
+    return true, #coins
+end
+
+local function getWinParts()
+    local values = workspace:FindFirstChild("Values")
+    local room = values and values:FindFirstChild("CurrentRoom") and values.CurrentRoom.Value
+    if typeof(room) ~= "Instance" then
+        return {}, nil
+    end
+    local roomScript = room:FindFirstChild("RoomScript")
+    local winParts = {}
+    for _, descendant in ipairs(room:GetDescendants()) do
+        if descendant:IsA("BasePart") and string.find(string.lower(descendant.Name), "winpart", 1, true) then
+            if not (roomScript and descendant:IsDescendantOf(roomScript)) then
+                table.insert(winParts, descendant)
+            end
+        end
+    end
+    return winParts, room
+end
+
+local function completeRound()
+    if state.completingRound then
+        return false, "busy"
+    end
+    local humanoid = getHumanoid()
+    local root = getRoot()
+    if not humanoid or not root or humanoid.Health <= 0 then
+        return false, "no_character"
+    end
+    if CollectionService:HasTag(LocalPlayer, "Spectators") then
+        return false, "spectating"
+    end
+    local winParts, room = getWinParts()
+    if not room then
+        return false, "no_round"
+    end
+    if #winParts == 0 then
+        return false, "no_win_part"
+    end
+    state.completingRound = true
+    state.lastRoundComplete = false
+    state.lastWinPart = nil
+    local originalCFrame = root.CFrame
+    local originalFlyPosition = flyPosition
+    local wonSignal = false
+    local wonConnection = nil
+    pcall(function()
+        local remote = game:GetService("ReplicatedStorage"):FindFirstChild("RE")
+        remote = remote and remote:FindFirstChild("PlayerWonUI")
+        if remote then
+            wonConnection = remote.OnClientEvent:Connect(function()
+                wonSignal = true
+            end)
+        end
+    end)
+    task.spawn(function()
+        local touch = firetouchinterest
+        local success = false
+        for _, winPart in ipairs(winParts) do
+            if not winPart.Parent or not root.Parent or humanoid.Health <= 0 then
+                break
+            end
+            local target = winPart.Position
+            pcall(function()
+                root.CFrame = CFrame.new(target) * originalCFrame.Rotation
+            end)
+            if state.flyEnabled then
+                flyPosition = target
+            end
+            if touch then
+                pcall(function() touch(root, winPart, true) end)
+            end
+            for _ = 1, 12 do
+                task.wait(0.05)
+                if wonSignal then
+                    break
+                end
+            end
+            if touch then
+                pcall(function() touch(root, winPart, false) end)
+            end
+            if wonSignal or not winPart.Parent then
+                success = true
+                state.lastWinPart = winPart:GetFullName()
+                break
+            end
+        end
+        if not success then
+            if root.Parent then
+                pcall(function()
+                    root.CFrame = originalCFrame
+                    root.AssemblyLinearVelocity = Vector3.zero
+                end)
+            end
+            flyPosition = originalFlyPosition
+        end
+        state.lastRoundComplete = success
+        state.completingRound = false
+        if wonConnection then
+            pcall(function()
+                wonConnection:Disconnect()
+            end)
+        end
+        if UI.window then
+            pcall(function()
+                UI.window:Notify({
+                    title = "Regretevator Toolkit",
+                    content = if success then "Round complete triggered" else "Could not complete this round (no WinPart touch accepted)",
+                })
+            end)
+        end
+    end)
+    return true, #winParts
 end
 
 local function cleanup()
@@ -228,7 +683,13 @@ local function cleanup()
     state.flyEnabled = false
     state.noclipEnabled = false
     state.infiniteJump = false
+    state.fullbrightEnabled = false
+    state.overlayEnabled = false
+    state.collectingCoins = false
+    state.completingRound = false
     flyPosition = nil
+    spaceHeld = false
+    destroyOverlay()
     for _, connection in ipairs(connections) do
         pcall(function()
             connection:Disconnect()
@@ -236,6 +697,7 @@ local function cleanup()
     end
     table.clear(connections)
     clearCollisionSave()
+    restoreLighting()
     local humanoid = getHumanoid()
     if humanoid then
         pcall(function() humanoid.PlatformStand = false end)
@@ -251,7 +713,12 @@ local function cleanup()
     end
 end
 
-track(RunService.Heartbeat:Connect(function()
+track(RunService.Heartbeat:Connect(function(deltaTime)
+    overlayElapsed += deltaTime
+    if overlayElapsed >= 0.25 then
+        overlayElapsed = 0
+        updateOverlay()
+    end
     local humanoid = getHumanoid()
     if not humanoid then
         return
@@ -266,6 +733,12 @@ track(RunService.Heartbeat:Connect(function()
         if humanoid.JumpPower ~= state.jumpValue then
             humanoid.JumpPower = state.jumpValue
         end
+    end
+    if state.infiniteJump and spaceHeld and humanoid.Jump then
+        humanoid.Jump = false
+    end
+    if state.fullbrightEnabled then
+        applyFullbright()
     end
 end))
 
@@ -338,14 +811,22 @@ local function triggerInfiniteJump()
     humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
 end
 
-track(UserInputService.JumpRequest:Connect(triggerInfiniteJump))
-
 track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then
         return
     end
     if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.Space then
+        if spaceHeld then
+            return
+        end
+        spaceHeld = true
         triggerInfiniteJump()
+    end
+end))
+
+track(UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.Space then
+        spaceHeld = false
     end
 end))
 
@@ -369,6 +850,10 @@ track(LocalPlayer.CharacterAdded:Connect(function(character)
         if state.flyEnabled then
             humanoid.PlatformStand = true
             flyPosition = nil
+        end
+        if state.overlayEnabled then
+            ensureOverlay()
+            updateOverlay()
         end
     end)
 end))
@@ -3933,7 +4418,7 @@ UI.speedToggle = movementTab:CreateToggle({
 })
 UI.speedKeybind = movementTab:CreateKeybind({
     name = "Speed Toggle Key",
-    value = "H",
+    value = Enum.KeyCode.Unknown,
     callback = debounce(function()
         setSpeedEnabled(not state.speedEnabled)
     end),
@@ -3969,7 +4454,7 @@ UI.jumpToggle = movementTab:CreateToggle({
 })
 UI.jumpKeybind = movementTab:CreateKeybind({
     name = "Jump Power Toggle Key",
-    value = "B",
+    value = Enum.KeyCode.Unknown,
     callback = debounce(function()
         setJumpEnabled(not state.jumpEnabled)
     end),
@@ -4004,7 +4489,7 @@ UI.flyToggle = movementTab:CreateToggle({
 })
 UI.flyKeybind = movementTab:CreateKeybind({
     name = "Fly Toggle Key",
-    value = "F",
+    value = Enum.KeyCode.Unknown,
     callback = debounce(function()
         setFlyEnabled(not state.flyEnabled)
     end),
@@ -4036,7 +4521,7 @@ UI.noclipToggle = movementTab:CreateToggle({
 })
 UI.noclipKeybind = movementTab:CreateKeybind({
     name = "Noclip Toggle Key",
-    value = "N",
+    value = Enum.KeyCode.Unknown,
     callback = debounce(function()
         setNoclipEnabled(not state.noclipEnabled)
     end),
@@ -4045,7 +4530,7 @@ UI.noclipKeybind = movementTab:CreateKeybind({
 movementTab:CreateSection({ name = "Infinite Jump" })
 UI.infiniteJumpToggle = movementTab:CreateToggle({
     name = "Infinite Jump",
-    description = "Every jump press also jumps while airborne.",
+    description = "Each fresh Space tap jumps again while airborne. Holding Space does not keep rising - tap repeatedly.",
     value = false,
     callback = function(value)
         setInfiniteJumpEnabled(value)
@@ -4053,14 +4538,122 @@ UI.infiniteJumpToggle = movementTab:CreateToggle({
 })
 UI.infiniteJumpKeybind = movementTab:CreateKeybind({
     name = "Infinite Jump Toggle Key",
-    value = "J",
+    value = Enum.KeyCode.Unknown,
     callback = debounce(function()
         setInfiniteJumpEnabled(not state.infiniteJump)
     end),
 })
 
+local visualsTab = Window:CreateTab({ name = "Visuals" })
+
+visualsTab:CreateSection({ name = "Fullbright" })
+UI.fullbrightToggle = visualsTab:CreateToggle({
+    name = "Fullbright",
+    description = "Max brightness, noon clock, white ambient and no global shadows. Client-side only - other players are unaffected.",
+    value = false,
+    callback = function(value)
+        setFullbrightEnabled(value)
+    end,
+})
+UI.fullbrightKeybind = visualsTab:CreateKeybind({
+    name = "Fullbright Toggle Key",
+    value = Enum.KeyCode.Unknown,
+    callback = debounce(function()
+        setFullbrightEnabled(not state.fullbrightEnabled)
+    end),
+})
+visualsTab:CreateText({
+    name = "Fullbright Info",
+    text = "Original Lighting values are saved when enabled and restored when disabled or unloaded. Re-applied every Heartbeat because floor changes alter Lighting.",
+})
+
+visualsTab:CreateSection({ name = "Overlay" })
+UI.overlayToggle = visualsTab:CreateToggle({
+    name = "Player Overlay",
+    description = "Always-on translucent draggable panel at the top right: total players, alive players this round, round time left and players currently spectating. Not part of this window.",
+    value = true,
+    callback = function(value)
+        setOverlayEnabled(value)
+    end,
+})
+UI.overlayKeybind = visualsTab:CreateKeybind({
+    name = "Player Overlay Toggle Key",
+    value = Enum.KeyCode.Unknown,
+    callback = debounce(function()
+        setOverlayEnabled(not state.overlayEnabled)
+    end),
+})
+visualsTab:CreateText({
+    name = "Overlay Info",
+    text = "Round time comes from workspace FloorTimestampEnd and Needed.FloorOngoing. The game keeps spectate targets client-side only, so the panel lists players in spectate mode (Spectators tag) rather than who is watching you.",
+})
+
+local coinsTab = Window:CreateTab({ name = "Coins" })
+coinsTab:CreateSection({ name = "Coins" })
+UI.collectCoinsButton = coinsTab:CreateButton({
+    name = "Collect All Coins",
+    description = "Moves the character to every Coin-tagged part on this floor and touches it, then returns to the starting position.",
+    callback = function()
+        local ok, result = collectAllCoins()
+        if ok then
+            UI.window:Notify({ title = "Regretevator Toolkit", content = string.format("Collecting %d coins...", result) })
+            return
+        end
+        local messages = {
+            no_coins = "No coins on this floor",
+            busy = "Already collecting coins",
+            spectating = "Cannot collect while spectating",
+            no_character = "No living character",
+        }
+        UI.window:Notify({ title = "Regretevator Toolkit", content = messages[result] or "Could not collect coins" })
+    end,
+})
+coinsTab:CreateText({
+    name = "Coins Info",
+    text = "Coins are server-collected on touch; the script only moves your character onto each Coin-tagged part. SessionCoins shows the result.",
+})
+
+local function notifyRoundComplete(ok, result)
+    if ok then
+        UI.window:Notify({ title = "Regretevator Toolkit", content = "Moving to the goal area..." })
+        return
+    end
+    local messages = {
+        busy = "Already completing the round",
+        no_character = "No living character",
+        spectating = "Cannot complete while spectating",
+        no_round = "No active round",
+        no_win_part = "This floor has no goal area (WinPart)",
+        not_completed = "Touched WinPart but the round did not complete",
+    }
+    UI.window:Notify({ title = "Regretevator Toolkit", content = messages[result] or "Could not complete the round" })
+end
+
+local roundsTab = Window:CreateTab({ name = "Rounds" })
+roundsTab:CreateSection({ name = "Round Complete" })
+UI.roundCompleteButton = roundsTab:CreateButton({
+    name = "Round Complete",
+    description = "On floors completed by reaching a goal area (WinPart), moves to the WinPart and touches it to finish the round instantly.",
+    callback = function()
+        local ok, result = completeRound()
+        notifyRoundComplete(ok, result)
+    end,
+})
+UI.roundCompleteKeybind = roundsTab:CreateKeybind({
+    name = "Round Complete Key",
+    value = Enum.KeyCode.Unknown,
+    callback = debounce(function()
+        local ok, result = completeRound()
+        notifyRoundComplete(ok, result)
+    end),
+})
+roundsTab:CreateText({
+    name = "Round Complete Info",
+    text = "Finds a part named WinPart in the current floor (excluding the RoomScript template), teleports onto it and fires touch interest. Works only on goal-area floors; returns to the start if the touch is not accepted.",
+})
+
 env.__RegretevatorToolkit = {
-    Version = "1.0.0",
+    Version = "1.4.0",
     Cleanup = cleanup,
     State = state,
     SetSpeedEnabled = setSpeedEnabled,
@@ -4073,6 +4666,10 @@ env.__RegretevatorToolkit = {
     SetFlySpeed = setFlySpeed,
     SetNoclipEnabled = setNoclipEnabled,
     SetInfiniteJumpEnabled = setInfiniteJumpEnabled,
+    SetFullbrightEnabled = setFullbrightEnabled,
+    SetOverlayEnabled = setOverlayEnabled,
+    CollectAllCoins = collectAllCoins,
+    CompleteRound = completeRound,
     Status = function()
         local humanoid = getHumanoid()
         local root = getRoot()
@@ -4090,6 +4687,27 @@ env.__RegretevatorToolkit = {
             flySpeed = state.flySpeed,
             noclipEnabled = state.noclipEnabled,
             infiniteJump = state.infiniteJump,
+            fullbrightEnabled = state.fullbrightEnabled,
+            overlayEnabled = state.overlayEnabled,
+            overlayParent = overlayGui and overlayGui.Parent and overlayGui.Parent.Name or nil,
+            overlayPosition = overlayPosition,
+            overlayText = {
+                players = overlayLabels.players and overlayLabels.players.Text or "",
+                alive = overlayLabels.alive and overlayLabels.alive.Text or "",
+                timer = overlayLabels.timer and overlayLabels.timer.Text or "",
+                spectators = overlayLabels.spectators and overlayLabels.spectators.Text or "",
+            },
+            collectingCoins = state.collectingCoins,
+            lastCoinCollected = state.lastCoinCollected,
+            lastCoinTotal = state.lastCoinTotal,
+            coinCount = #CollectionService:GetTagged("Coin"),
+            completingRound = state.completingRound,
+            lastWinPart = state.lastWinPart,
+            lastRoundComplete = state.lastRoundComplete,
+            winPartCount = #getWinParts(),
+            spaceHeld = spaceHeld,
+            lightingBrightness = Lighting.Brightness,
+            lightingClockTime = Lighting.ClockTime,
             walkSpeed = humanoid and humanoid.WalkSpeed or nil,
             jumpPower = humanoid and humanoid.JumpPower or nil,
             useJumpPower = humanoid and humanoid.UseJumpPower or nil,
@@ -4105,10 +4723,12 @@ env.__RegretevatorToolkit = {
                 fly = UI.flyToggle and UI.flyToggle.value,
                 noclip = UI.noclipToggle and UI.noclipToggle.value,
                 infiniteJump = UI.infiniteJumpToggle and UI.infiniteJumpToggle.value,
+                fullbright = UI.fullbrightToggle and UI.fullbrightToggle.value,
+                overlay = UI.overlayToggle and UI.overlayToggle.value,
             },
         }
     end,
 }
 
-Window:Notify({ title = "Regretevator Toolkit", content = "Loaded by 0xKun1 - Movement tab ready" })
-print("[Regretevator Toolkit] loaded - speed/jump/fly/noclip/infinite jump ready")
+Window:Notify({ title = "Regretevator Toolkit", content = "Loaded by 0xKun1 - Movement, Visuals, Coins ready" })
+print("[Regretevator Toolkit] loaded - speed/jump/fly/noclip/infinite jump/fullbright/overlay/coins ready")

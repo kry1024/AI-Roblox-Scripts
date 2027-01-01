@@ -13,7 +13,7 @@ AI 가 작성한 로블록스 스크립트를 모아 두는 허브. 게임 하�
 | [`universal-script.luau`](../../universal-script.luau) | Universal (모든 게임) | 0xKun1 UI 통합 올인원 툴킷 — 플레이어 ESP · 카메라 + 사일런트 에임봇 · 이동 속도 / 점프 / 무한 점프 / 플라이 / 노클립 · 텔레포트(플레이어, 커서, 텔레포트 워크, 클립보드) · 안티 AFK · 재입장 / 서버 호핑 | [한국어](universal-script.md) · [English](../universal-script.md) |
 | [`tower-of-hell-toolkit.luau`](../../tower-of-hell-toolkit.luau) | Tower of Hell / Pro Tower (지옥의 타워) | 0xKun1 UI 툴킷 — 동적 섹션 텔레포트 · 순차 Run to Finish · Autofarm(Finish 없이 코인 상승, 지급 확인, 자동 서버 이동) · 이동 속도 / 점프 / 무한 점프 · Kick 가드 · 킬브릭 면역 | [한국어](tower-of-hell-toolkit.md) · [English](../tower-of-hell-toolkit.md) |
 | [`slap-battles-toolkit.luau`](../../slap-battles-toolkit.luau) | Slap Battles (슬랩 배틀) | 0xKun1 UI 툴킷 — 이동 속도 · 점프력 · 화면 중앙을 유지하며 카메라 방향을 바라보는 CFrame 플라이(WASD / Space / Left Ctrl) · Protection 탭(래그돌 방지 · 스턴 방지 · 즉사 방지, 기본 켜짐) | [한국어](slap-battles-toolkit.md) · [English](../slap-battles-toolkit.md) |
-| [`regretevator-movement-toolkit.luau`](../../regretevator-movement-toolkit.luau) | Regretevator (레그레테베이터) | 0xKun1 UI 이동 툴킷 — 슬라이더 + 복원이 있는 이동 속도 오버라이드 · 점프력 오버라이드 + 복원 · 카메라 방향(피치 포함)을 바라보며 서버에 복제되는 CFrame 플라이(WASD / Space / C) · 노클립 · 무한 점프 · 모든 기능 키바인드 변경 | [한국어](regretevator-movement-toolkit.md) · [English](../regretevator-movement-toolkit.md) |
+| [`regretevator-movement-toolkit.luau`](../../regretevator-movement-toolkit.luau) | Regretevator (레그레테베이터) | 0xKun1 UI 툴킷 — 슬라이더 + 복원이 있는 이동 속도 오버라이드 · 점프력 오버라이드 + 복원 · 카메라 방향(피치 포함)을 바라보며 서버에 복제되는 CFrame 플라이(WASD / Space / C) · 노클립 · 연타 전용 무한 점프 · 풀브라이트 · 드래그 가능한 오른쪽 위 오버레이(플레이어 수, 생존자, 라운드 타이머, 관전자) · 코인 전체 수집 · 층 WinPart 기반 Round Complete · 모든 기능 키바인드(기본값 전부 None) | [한국어](regretevator-movement-toolkit.md) · [English](../regretevator-movement-toolkit.md) |
 
 ## 불러오기
 
