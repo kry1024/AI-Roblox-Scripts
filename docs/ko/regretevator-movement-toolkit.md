@@ -95,6 +95,9 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 - 목표 파트 탐색(`getWinParts`): 현재 층(`workspace.Values.CurrentRoom.Value`)의 자손 중 이름에 `winpart`(소문자)가 들어간 `BasePart`, 단 층의 `RoomScript` 하위(템플릿 복사본)는 제외. 관측된 파트:
   - `Workspace.Minefield.Build.WinPart` — 20.86 × 10.33 × 27.28 studs, `CanTouch = true`.
   - `Workspace.GumballMachine.Build.Generated.EndColumn.WinPart` — 3 × 3 × 3 studs; 템플릿 `Workspace.GumballMachine.RoomScript.EndColumn.WinPart`는 제외.
+  - `Workspace.RedBallTemple.Build.WinPart` — 62 × 22 × 54 studs, `CanTouch = true`, `CanCollide = false`.
+  - `Workspace.FruityBeatBlockStudio.Build.Ending.WinPart` — 100 × 52 × 49.5 studs.
+  - `Workspace.WhoKilledYouObby.Build.Ending.WinPart` — 79 × 14 × 57 studs.
   - `SnowySlope` 층에서도 실제 `WinPart`가 관측됨(로그만).
 - 순서(`completeRound`):
   1. 가드: 이미 실행 중이면 `busy`, 캐릭터가 없거나 `Health <= 0`이면 `no_character`, `Spectators` 태그가 있으면 `spectating`, `CurrentRoom`이 Instance가 아니면 `no_round`, 목표 파트가 없으면 `no_win_part`.
@@ -103,6 +106,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
   4. 신호가 오거나 파트가 제거되면 성공 — `lastWinPart`에 파트 전체 경로를 기록하고 `Round complete triggered` 알림을 띄운다.
   5. 어느 파트도 터치가 받아들여지지 않으면 원래 CFrame(속도 0)과 `flyPosition`으로 복원하고 `Could not complete this round (no WinPart touch accepted)`를 알린다.
 - 버튼은 이동을 시작한 뒤 바로 반환하며 결과는 알림, `Status().completingRound`, `Status().lastRoundComplete`, `Status().lastWinPart`로 보고한다.
+- 라이브 관찰 상태(v1.4.0): WinPart 탐색과 터치 흐름은 `RedBallTemple`, `FruityBeatBlockStudio`, `WhoKilledYouObby`에서 실행해 봤다. 캐릭터가 WinPart로 이동했고 로컬 `Touched` 이벤트도 캐릭터 파트들로 발화했지만(`WhoKilledYouObby` 13회), 그 실행들에서는 `PlayerWonUI` 완료 신호가 오지 않았다 — 당시 캐릭터가 층과 떨어진 로비에 서 있었다. 따라서 목표 층 안에서의 완료는 아직 확인되지 않았고, 라운드 안에 서 있는 상태에서 수동 테스트가 필요하다.
 
 ### 키바인드, UI, 정리, API
 

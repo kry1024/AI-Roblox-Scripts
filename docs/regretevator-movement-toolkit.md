@@ -95,6 +95,9 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
 - Goal part lookup (`getWinParts`): descendants of the current floor (`workspace.Values.CurrentRoom.Value`) that are `BasePart`s whose lowercased name contains `winpart`, excluding anything under the floor's `RoomScript` (the template copies). Observed parts:
   - `Workspace.Minefield.Build.WinPart` — 20.86 × 10.33 × 27.28 studs, `CanTouch = true`.
   - `Workspace.GumballMachine.Build.Generated.EndColumn.WinPart` — 3 × 3 × 3 studs; the template `Workspace.GumballMachine.RoomScript.EndColumn.WinPart` is excluded.
+  - `Workspace.RedBallTemple.Build.WinPart` — 62 × 22 × 54 studs, `CanTouch = true`, `CanCollide = false`.
+  - `Workspace.FruityBeatBlockStudio.Build.Ending.WinPart` — 100 × 52 × 49.5 studs.
+  - `Workspace.WhoKilledYouObby.Build.Ending.WinPart` — 79 × 14 × 57 studs.
   - A floor named `SnowySlope` also had a real `WinPart` (log only).
 - Sequence (`completeRound`):
   1. Guards: `busy` if already running, `no_character` if the character is missing or `Health <= 0`, `spectating` if the player has the `Spectators` tag, `no_round` if `CurrentRoom` is not an Instance, `no_win_part` if no goal part exists.
@@ -103,6 +106,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/kry1024/AI-Roblox-Scr
   4. Success when the signal arrived or the part was removed; `lastWinPart` records the part's full name and the notification shows `Round complete triggered`.
   5. If no part was accepted: restores the original CFrame with zero velocity and the original `flyPosition`, and shows `Could not complete this round (no WinPart touch accepted)`.
 - The button returns immediately after starting the move and reports its outcome through the notification, `Status().completingRound`, `Status().lastRoundComplete` and `Status().lastWinPart`.
+- Live observation status (v1.4.0): the WinPart lookup and touch flow were exercised on `RedBallTemple`, `FruityBeatBlockStudio` and `WhoKilledYouObby`. The character moved onto the WinPart and the local `Touched` event fired with the character's parts (13 hits on `WhoKilledYouObby`), but no `PlayerWonUI` completion signal arrived in those runs — the character was standing in the lobby (far from the floor) at that time. Completion from inside a goal floor is therefore not yet confirmed; test it manually while standing in the round.
 
 ### Keybinds, UI, Cleanup and API
 
