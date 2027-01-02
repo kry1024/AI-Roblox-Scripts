@@ -4,9 +4,9 @@
     Game: Regretevator [Elevator Simulator]
     PlaceId: 4972273297
     PlaceVersion: 8735
-    Anticheat: None found - dump-anticheat-hooks showed clean C-closure metamethods (__index/__namecall/__newindex) and zero injected frame listeners; index scan of 1086 scripts found no Kick or speed-enforcement code. The server-side Osmium effect system can overwrite Humanoid.WalkSpeed on emote/boost events, so active speed and jump overrides re-apply every Heartbeat. Fullbright only writes local Lighting properties, the overlay only reads local tags/attributes, and coin collection / Round Complete only move the character CFrame onto Coin-tagged parts or the floor WinPart and fire touch interest; no remote is fired or blocked.
+    Anticheat: None found - dump-anticheat-hooks showed clean C-closure metamethods (__index/__namecall/__newindex) and zero injected frame listeners; index scan of 1086 scripts found no Kick or speed-enforcement code. The server-side Osmium effect system can overwrite Humanoid.WalkSpeed on emote/boost events, so active speed and jump overrides re-apply every Heartbeat. Fullbright only writes local Lighting properties, the overlay only reads local tags/attributes. Coin collection stays on each Coin-tagged part until the server removes it, skips coins overlapping kill/damage/lava hazards or below FallHeight, and aborts on health loss; Round Complete only moves the character CFrame onto the floor goal part (WinPart/Finish/WINTHEGAME/Goal) and fires touch interest. No remote is fired or blocked.
     Executor: Real
-    Last dumped: 2027-01-01
+    Last dumped: 2027-01-02
 ]]
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -51,6 +51,7 @@ local state = {
     collectingCoins = false,
     lastCoinCollected = 0,
     lastCoinTotal = 0,
+    lastCoinSkipped = 0,
     completingRound = false,
     lastWinPart = nil,
     lastRoundComplete = false,
@@ -494,6 +495,91 @@ local function setOverlayEnabled(enabled)
     end
 end
 
+local HAZARD_KEYWORDS = {
+    "kill", "lava", "spike", "hazard", "hurt", "damage", "danger",
+    "deadly", "trap", "acid", "poison", "crusher", "instakill",
+}
+
+local function hasHazardKeyword(text)
+    local lower = string.lower(text)
+    for _, keyword in ipairs(HAZARD_KEYWORDS) do
+        if string.find(lower, keyword, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function isHazardPart(part, room)
+    if not part:IsA("BasePart") then
+        return false
+    end
+    if hasHazardKeyword(part.Name) then
+        return true
+    end
+    for _, tag in ipairs(CollectionService:GetTags(part)) do
+        if hasHazardKeyword(tag) then
+            return true
+        end
+    end
+    for name, value in pairs(part:GetAttributes()) do
+        if hasHazardKeyword(name) then
+            return true
+        end
+        if type(value) == "number" and value > 0 and (string.find(string.lower(name), "damage", 1, true) or string.find(string.lower(name), "kill", 1, true)) then
+            return true
+        end
+    end
+    local ancestor = part.Parent
+    local depth = 0
+    while ancestor and ancestor ~= room and ancestor ~= workspace and depth < 3 do
+        if hasHazardKeyword(ancestor.Name) then
+            return true
+        end
+        ancestor = ancestor.Parent
+        depth += 1
+    end
+    return false
+end
+
+local function partOverlapsPoint(part, point, margin)
+    local localPoint = part.CFrame:PointToObjectSpace(point)
+    local half = part.Size * 0.5 + Vector3.new(margin, margin, margin)
+    return math.abs(localPoint.X) <= half.X and math.abs(localPoint.Y) <= half.Y and math.abs(localPoint.Z) <= half.Z
+end
+
+local function prepareCoinTargets(coins, room, roomIsInstance)
+    local hazardParts = {}
+    if roomIsInstance then
+        for _, descendant in ipairs(room:GetDescendants()) do
+            if descendant:IsA("BasePart") and isHazardPart(descendant, room) then
+                table.insert(hazardParts, descendant)
+            end
+        end
+    end
+    local fallHeightValue = workspace:GetAttribute("FallHeight")
+    local fallHeight = if type(fallHeightValue) == "number" then fallHeightValue else -1000
+    local safe = {}
+    local skipped = 0
+    for _, coin in ipairs(coins) do
+        local unsafe = coin.Position.Y < fallHeight + 50
+        if not unsafe then
+            for _, hazard in ipairs(hazardParts) do
+                if hazard ~= coin and partOverlapsPoint(hazard, coin.Position, 1.5) then
+                    unsafe = true
+                    break
+                end
+            end
+        end
+        if unsafe then
+            skipped += 1
+        else
+            table.insert(safe, coin)
+        end
+    end
+    return safe, skipped
+end
+
 local function collectAllCoins()
     if state.collectingCoins then
         return false, "busy"
@@ -506,14 +592,20 @@ local function collectAllCoins()
     if CollectionService:HasTag(LocalPlayer, "Spectators") then
         return false, "spectating"
     end
+    local values = workspace:FindFirstChild("Values")
+    local room = values and values:FindFirstChild("CurrentRoom") and values.CurrentRoom.Value
+    local roomIsInstance = typeof(room) == "Instance"
     local coins = {}
     for _, coin in ipairs(CollectionService:GetTagged("Coin")) do
         if coin:IsA("BasePart") and coin:IsDescendantOf(workspace) then
-            table.insert(coins, coin)
+            if not roomIsInstance or coin:IsDescendantOf(room) then
+                table.insert(coins, coin)
+            end
         end
     end
     state.lastCoinTotal = #coins
     state.lastCoinCollected = 0
+    state.lastCoinSkipped = 0
     if #coins == 0 then
         return false, "no_coins"
     end
@@ -521,47 +613,144 @@ local function collectAllCoins()
     local originalCFrame = root.CFrame
     local originalFlyPosition = flyPosition
     task.spawn(function()
+        local safeCoins, riskyCount = prepareCoinTargets(coins, room, roomIsInstance)
         local collected = 0
+        state.lastCoinSkipped = riskyCount
+        local skipped = riskyCount
+        local aborted = false
         local touch = firetouchinterest
-        for _, coin in ipairs(coins) do
-            if not state.collectingCoins or not coin.Parent or not root.Parent or humanoid.Health <= 0 then
+        local riskyCoins = {}
+        local deadline = os.clock() + 60
+        state.lastCoinSkipped = skipped
+        local function restorePosition()
+            if root.Parent then
+                pcall(function()
+                    root.CFrame = originalCFrame
+                    root.AssemblyLinearVelocity = Vector3.zero
+                end)
+            end
+            flyPosition = originalFlyPosition
+        end
+        for pass = 1, 2 do
+            local remaining = 0
+            local progress = 0
+            for _, coin in ipairs(safeCoins) do
+                if not state.collectingCoins or not root.Parent or humanoid.Health <= 0 then
+                    aborted = true
+                    break
+                end
+                if coin.Parent and CollectionService:HasTag(coin, "Coin") and not riskyCoins[coin] then
+                    if os.clock() >= deadline then
+                        aborted = true
+                        break
+                    end
+                    remaining += 1
+                    local healthBefore = humanoid.Health
+                    local damaged = false
+                    local removed = false
+                    local target = coin.Position
+                    if touch then
+                        pcall(function() touch(root, coin, true) end)
+                    end
+                    for _ = 1, 30 do
+                        if not root.Parent or humanoid.Health <= 0 or not state.collectingCoins then
+                            break
+                        end
+                        pcall(function()
+                            root.CFrame = CFrame.new(target) * originalCFrame.Rotation
+                        end)
+                        if state.flyEnabled then
+                            flyPosition = target
+                        end
+                        task.wait(0.05)
+                        if not coin.Parent or not CollectionService:HasTag(coin, "Coin") then
+                            removed = true
+                            break
+                        end
+                        if humanoid.Health < healthBefore then
+                            damaged = true
+                            break
+                        end
+                    end
+                    if touch then
+                        pcall(function() touch(root, coin, false) end)
+                    end
+                    if removed then
+                        collected += 1
+                        progress += 1
+                        remaining -= 1
+                        state.lastCoinCollected = collected
+                    elseif damaged then
+                        riskyCoins[coin] = true
+                        skipped += 1
+                        remaining -= 1
+                        state.lastCoinSkipped = skipped
+                        restorePosition()
+                        task.wait(0.15)
+                        if humanoid.Health <= 0 or humanoid.Health <= math.min(35, humanoid.MaxHealth * 0.35) then
+                            aborted = true
+                            break
+                        end
+                    end
+                end
+            end
+            if aborted or remaining == 0 then
                 break
             end
-            local target = coin.Position
-            pcall(function()
-                root.CFrame = CFrame.new(target) * originalCFrame.Rotation
-            end)
-            if state.flyEnabled then
-                flyPosition = target
+            if progress == 0 and pass > 1 then
+                break
             end
-            if touch then
-                pcall(function() touch(root, coin, true) end)
-            end
-            task.wait(0.1)
-            if touch then
-                pcall(function() touch(root, coin, false) end)
-            end
-            if not coin.Parent then
-                collected += 1
-            end
-            state.lastCoinCollected = collected
-            task.wait(0.03)
+            task.wait(0.2)
         end
-        if root.Parent then
-            pcall(function()
-                root.CFrame = originalCFrame
-                root.AssemblyLinearVelocity = Vector3.zero
-            end)
-        end
-        flyPosition = originalFlyPosition
+        restorePosition()
         state.collectingCoins = false
         if UI.window then
             pcall(function()
-                UI.window:Notify({ title = "Regretevator Toolkit", content = string.format("Coins collected: %d / %d", collected, #coins) })
+                local message
+                if aborted then
+                    message = string.format("Coin collection stopped (hazard/health): %d / %d collected, %d skipped", collected, #coins, skipped)
+                elseif skipped > 0 then
+                    message = string.format("Coins collected: %d / %d (%d risky skipped)", collected, #coins, skipped)
+                else
+                    message = string.format("Coins collected: %d / %d", collected, #coins)
+                end
+                UI.window:Notify({ title = "Regretevator Toolkit", content = message })
             end)
+            if collected < #coins - skipped then
+                pcall(function()
+                    UI.window:Notify({ title = "Regretevator Toolkit", content = string.format("%d coin(s) did not register - run again to retry", #coins - skipped - collected) })
+                end)
+            end
         end
     end)
     return true, #coins
+end
+
+local GOAL_EXCLUDE = { "window", "wing", "winner", "winter", "wind", "light", "lamp", "sign", "text", "gui", "decal", "button", "sound", "particle" }
+
+local function goalPriorityForName(name)
+    local lower = string.lower(name)
+    for _, excluded in ipairs(GOAL_EXCLUDE) do
+        if string.find(lower, excluded, 1, true) then
+            return nil
+        end
+    end
+    if string.find(lower, "winpart", 1, true) then
+        return 1
+    end
+    if string.find(lower, "winthegame", 1, true) or string.find(lower, "wingame", 1, true) or string.find(lower, "winpad", 1, true) or string.find(lower, "winzone", 1, true) or string.find(lower, "winarea", 1, true) or string.find(lower, "winblock", 1, true) then
+        return 2
+    end
+    if string.find(lower, "finish", 1, true) then
+        return 3
+    end
+    if string.find(lower, "goal", 1, true) then
+        return 4
+    end
+    if lower == "win" or string.sub(lower, 1, 3) == "win" then
+        return 5
+    end
+    return nil
 end
 
 local function getWinParts()
@@ -571,13 +760,33 @@ local function getWinParts()
         return {}, nil
     end
     local roomScript = room:FindFirstChild("RoomScript")
-    local winParts = {}
+    local candidates = {}
     for _, descendant in ipairs(room:GetDescendants()) do
-        if descendant:IsA("BasePart") and string.find(string.lower(descendant.Name), "winpart", 1, true) then
-            if not (roomScript and descendant:IsDescendantOf(roomScript)) then
-                table.insert(winParts, descendant)
+        if descendant:IsA("BasePart") and not (roomScript and descendant:IsDescendantOf(roomScript)) then
+            local priority = goalPriorityForName(descendant.Name)
+            if priority then
+                for _, tag in ipairs(CollectionService:GetTags(descendant)) do
+                    local tagPriority = goalPriorityForName(tag)
+                    if tagPriority and tagPriority < priority then
+                        priority = tagPriority
+                    end
+                end
+                table.insert(candidates, { part = descendant, priority = priority })
             end
         end
+    end
+    table.sort(candidates, function(a, b)
+        if a.priority ~= b.priority then
+            return a.priority < b.priority
+        end
+        if a.part.CanTouch ~= b.part.CanTouch then
+            return a.part.CanTouch
+        end
+        return a.part:GetFullName() < b.part:GetFullName()
+    end)
+    local winParts = {}
+    for _, candidate in ipairs(candidates) do
+        table.insert(winParts, candidate.part)
     end
     return winParts, room
 end
@@ -634,9 +843,9 @@ local function completeRound()
             if touch then
                 pcall(function() touch(root, winPart, true) end)
             end
-            for _ = 1, 12 do
+            for _ = 1, 20 do
                 task.wait(0.05)
-                if wonSignal then
+                if wonSignal or not winPart.Parent or humanoid.Health <= 0 then
                     break
                 end
             end
@@ -669,7 +878,7 @@ local function completeRound()
             pcall(function()
                 UI.window:Notify({
                     title = "Regretevator Toolkit",
-                    content = if success then "Round complete triggered" else "Could not complete this round (no WinPart touch accepted)",
+                    content = if success then "Round complete triggered" else "Could not complete this round (no goal part touch accepted)",
                 })
             end)
         end
@@ -4590,27 +4799,34 @@ visualsTab:CreateText({
 
 local coinsTab = Window:CreateTab({ name = "Coins" })
 coinsTab:CreateSection({ name = "Coins" })
+local function runCollectCoins()
+    local ok, result = collectAllCoins()
+    if ok then
+        UI.window:Notify({ title = "Regretevator Toolkit", content = string.format("Collecting %d coins...", result) })
+        return
+    end
+    local messages = {
+        no_coins = "No coins on this floor",
+        busy = "Already collecting coins",
+        spectating = "Cannot collect while spectating",
+        no_character = "No living character",
+    }
+    UI.window:Notify({ title = "Regretevator Toolkit", content = messages[result] or "Could not collect coins" })
+end
+
 UI.collectCoinsButton = coinsTab:CreateButton({
     name = "Collect All Coins",
-    description = "Moves the character to every Coin-tagged part on this floor and touches it, then returns to the starting position.",
-    callback = function()
-        local ok, result = collectAllCoins()
-        if ok then
-            UI.window:Notify({ title = "Regretevator Toolkit", content = string.format("Collecting %d coins...", result) })
-            return
-        end
-        local messages = {
-            no_coins = "No coins on this floor",
-            busy = "Already collecting coins",
-            spectating = "Cannot collect while spectating",
-            no_character = "No living character",
-        }
-        UI.window:Notify({ title = "Regretevator Toolkit", content = messages[result] or "Could not collect coins" })
-    end,
+    description = "Stays on each Coin-tagged part on this floor until the server collects it, skipping coins in kill/damage hazards or below the fall line, then returns to the starting position.",
+    callback = runCollectCoins,
+})
+UI.collectCoinsKeybind = coinsTab:CreateKeybind({
+    name = "Collect All Coins Key",
+    value = Enum.KeyCode.Unknown,
+    callback = debounce(runCollectCoins),
 })
 coinsTab:CreateText({
     name = "Coins Info",
-    text = "Coins are server-collected on touch; the script only moves your character onto each Coin-tagged part. SessionCoins shows the result.",
+    text = "Coins are server-collected on touch; the script waits on each Coin-tagged part until it disappears, skips coins overlapping kill/damage/lava hazards or below FallHeight, and aborts if health drops. SessionCoins shows the result.",
 })
 
 local function notifyRoundComplete(ok, result)
@@ -4623,8 +4839,8 @@ local function notifyRoundComplete(ok, result)
         no_character = "No living character",
         spectating = "Cannot complete while spectating",
         no_round = "No active round",
-        no_win_part = "This floor has no goal area (WinPart)",
-        not_completed = "Touched WinPart but the round did not complete",
+        no_win_part = "This floor has no goal area (WinPart/Finish/Goal)",
+        not_completed = "Touched the goal part but the round did not complete",
     }
     UI.window:Notify({ title = "Regretevator Toolkit", content = messages[result] or "Could not complete the round" })
 end
@@ -4633,7 +4849,7 @@ local roundsTab = Window:CreateTab({ name = "Rounds" })
 roundsTab:CreateSection({ name = "Round Complete" })
 UI.roundCompleteButton = roundsTab:CreateButton({
     name = "Round Complete",
-    description = "On floors completed by reaching a goal area (WinPart), moves to the WinPart and touches it to finish the round instantly.",
+    description = "On floors completed by reaching a goal area (WinPart, Finish, WINTHEGAME, Goal), moves to the goal part and touches it to finish the round instantly.",
     callback = function()
         local ok, result = completeRound()
         notifyRoundComplete(ok, result)
@@ -4649,11 +4865,11 @@ UI.roundCompleteKeybind = roundsTab:CreateKeybind({
 })
 roundsTab:CreateText({
     name = "Round Complete Info",
-    text = "Finds a part named WinPart in the current floor (excluding the RoomScript template), teleports onto it and fires touch interest. Works only on goal-area floors; returns to the start if the touch is not accepted.",
+    text = "Finds the current floor's goal part by name (WinPart, Finish, WINTHEGAME, Goal, WinPad/Zone, excluding RoomScript templates and decorative parts), teleports onto it and fires touch interest. Works only on goal-area floors; returns to the start if the touch is not accepted.",
 })
 
 env.__RegretevatorToolkit = {
-    Version = "1.4.0",
+    Version = "1.5.0",
     Cleanup = cleanup,
     State = state,
     SetSpeedEnabled = setSpeedEnabled,
@@ -4700,6 +4916,7 @@ env.__RegretevatorToolkit = {
             collectingCoins = state.collectingCoins,
             lastCoinCollected = state.lastCoinCollected,
             lastCoinTotal = state.lastCoinTotal,
+            lastCoinSkipped = state.lastCoinSkipped,
             coinCount = #CollectionService:GetTagged("Coin"),
             completingRound = state.completingRound,
             lastWinPart = state.lastWinPart,
